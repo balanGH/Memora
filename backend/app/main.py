@@ -55,12 +55,21 @@ def request_exit() -> None:
 
 
 def _watch_parent_stdin() -> None:
-    """Exit when Electron's stdin pipe closes, i.e. the parent app died."""
+    """Exit when Electron's stdin pipe closes, i.e. the parent app died.
+
+    Reads the raw file descriptor: blocking inside ``sys.stdin.buffer.read``
+    holds the BufferedReader lock, and interpreter shutdown then aborts with
+    "Fatal Python error: _enter_buffered_busy" on every normal quit.
+    """
     try:
-        while sys.stdin and sys.stdin.buffer.read(1):
+        fd = sys.stdin.fileno()
+    except (OSError, ValueError, AttributeError):
+        return  # no usable stdin: nothing to watch
+    try:
+        while os.read(fd, 1024):
             pass
-    except Exception:
-        pass
+    except OSError:
+        pass  # Windows reports a dead parent as a broken pipe, not EOF
     print("[memora] parent process gone; shutting down")
     request_exit()
 
