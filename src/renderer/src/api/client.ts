@@ -17,6 +17,8 @@ import type {
   SystemInfo,
   DuplicateGroup,
   FailedMedia,
+  MissingMedia,
+  ScanFailure,
   MediaFlag,
   PrivacyInfo,
   ProcessingSnapshot,
@@ -86,6 +88,21 @@ export const api = {
       body: JSON.stringify({ folder_ids: folderIds ?? null })
     }),
   processAi: () => req<{ started: boolean }>('/api/ai/process', { method: 'POST' }),
+  cancelScan: () => req<{ ok: boolean }>('/api/scan/cancel', { method: 'POST' }),
+  scanFailures: () => req<{ failures: ScanFailure[] }>('/api/scan/failures'),
+  retryScanFailures: () => req<{ started: boolean }>('/api/scan/failures/retry', { method: 'POST' }),
+  missingMedia: () => req<{ items: MissingMedia[] }>('/api/media/missing'),
+  /** Forget missing items (their files are already gone; nothing is deleted on disk). */
+  forgetMissing: (ids: number[]) =>
+    req<{ removed: number }>('/api/media/missing/forget', {
+      method: 'POST',
+      body: JSON.stringify({ media_ids: ids })
+    }),
+  /** Delete results produced by the placeholder (stub) AI models. */
+  purgeStubResults: () =>
+    req<{ removed: { tags: number; faces: number; people: number } }>('/api/ai/purge-stub', {
+      method: 'POST'
+    }),
   removeFolder: (id: number) =>
     req<{ removed: number }>(`/api/folders/${id}`, { method: 'DELETE' }),
   setFolderWatch: (id: number, watch: boolean) =>

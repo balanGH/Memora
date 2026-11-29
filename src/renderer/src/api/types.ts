@@ -67,6 +67,11 @@ export interface ScanState {
     total: number
     processed: number
     added: number
+    updated?: number
+    moved?: number
+    missing?: number
+    failed?: number
+    cancelled?: boolean
     current_folder: string | null
   }
   ai: AiStatus
@@ -92,6 +97,16 @@ export interface SystemInfo {
   active_backend: 'stub' | 'insightface' | null
   active_providers: string[]
   gpu_in_use: boolean
+  /** model id per AI service, null = not installed / disabled */
+  models?: AiModels | null
+  ai_init_errors?: string[]
+}
+
+export interface AiModels {
+  faces: string | null
+  tags: string | null
+  ocr: string | null
+  embed: string | null
 }
 
 export interface Place {
@@ -174,6 +189,25 @@ export interface ProcessingStages {
   ai_processed: number
   failed: number
   duplicates: number
+  missing?: number
+  scan_failures?: number
+  ai_pending?: number
+  stub_results?: { tags: number; faces: number }
+  models?: AiModels
+}
+
+export interface MissingMedia {
+  id: number
+  filename: string
+  path: string
+  missing_since: string | null
+}
+
+export interface ScanFailure {
+  path: string
+  error: string
+  attempts: number
+  last_attempt: string
 }
 
 export interface ProcessingSnapshot {
