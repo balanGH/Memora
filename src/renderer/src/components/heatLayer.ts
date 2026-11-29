@@ -63,6 +63,7 @@ const HeatLayerClass = (L.Layer as unknown as { extend: (o: object) => unknown }
     if (!this._canvas) this._initCanvas()
     map.getPanes().overlayPane.appendChild(this._canvas)
     map.on('moveend', this._reset, this)
+    map.on('resize', this._reset, this) // container resized (invalidateSize)
     if (map.options.zoomAnimation && L.Browser.any3d) {
       map.on('zoomanim', this._animateZoom, this)
     }
@@ -72,6 +73,7 @@ const HeatLayerClass = (L.Layer as unknown as { extend: (o: object) => unknown }
   onRemove(this: any, map: L.Map) {
     map.getPanes().overlayPane.removeChild(this._canvas)
     map.off('moveend', this._reset, this)
+    map.off('resize', this._reset, this)
     map.off('zoomanim', this._animateZoom, this)
   },
 
