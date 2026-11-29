@@ -54,24 +54,46 @@ def request_exit() -> None:
         _server.should_exit = True
 
 
-def _watch_parent_stdin() -> None:
-    """Exit when Electron's stdin pipe closes, i.e. the parent app died.
+def wait_for_process_exit(pid: int) -> bool:
+    """Block until process ``pid`` exits. False if it can't be watched.
 
-    Reads the raw file descriptor: blocking inside ``sys.stdin.buffer.read``
-    holds the BufferedReader lock, and interpreter shutdown then aborts with
-    "Fatal Python error: _enter_buffered_busy" on every normal quit.
+    Deliberately not done by reading a stdin pipe: on Windows a thread blocked
+    in a synchronous pipe read stalls every later DLL load (they query the std
+    handles while holding the loader lock), so ``import onnxruntime`` and
+    starting new threads hung forever.
     """
-    try:
-        fd = sys.stdin.fileno()
-    except (OSError, ValueError, AttributeError):
-        return  # no usable stdin: nothing to watch
-    try:
-        while os.read(fd, 1024):
-            pass
-    except OSError:
-        pass  # Windows reports a dead parent as a broken pipe, not EOF
-    print("[memora] parent process gone; shutting down")
-    request_exit()
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        SYNCHRONIZE, INFINITE = 0x00100000, 0xFFFFFFFF
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = k32.OpenProcess(SYNCHRONIZE, False, pid)
+        if not handle:
+            return False
+        try:
+            k32.WaitForSingleObject(handle, INFINITE)
+        finally:
+            k32.CloseHandle(handle)
+        return True
+    # POSIX: an orphaned child is re-parented, so the parent id changes.
+    # (Never os.kill(pid, 0) on Windows: there it terminates the process.)
+    import time
+
+    while os.getppid() == pid:
+        time.sleep(1.0)
+    return True
+
+
+def _watch_parent(pid: int) -> None:
+    """Shut down gracefully when the Electron app that started us is gone."""
+    if wait_for_process_exit(pid):
+        print("[memora] parent process gone; shutting down")
+        request_exit()
 
 
 @asynccontextmanager
@@ -83,8 +105,11 @@ async def _lifespan(_app: FastAPI):
         daemon=True, name="memora-integrity",
     ).start()
     watcher.start_watcher()
-    if os.environ.get("MEMORA_EXIT_ON_STDIN_EOF") == "1":
-        threading.Thread(target=_watch_parent_stdin, daemon=True, name="memora-parent").start()
+    parent = os.environ.get("MEMORA_PARENT_PID", "")
+    if parent.isdigit():
+        threading.Thread(
+            target=_watch_parent, args=(int(parent),), daemon=True, name="memora-parent"
+        ).start()
     # Probe the hardware off the request path (spawns OS queries) so the first
     # /api/system call is instant and the choice shows up in the log at boot.
     threading.Thread(
