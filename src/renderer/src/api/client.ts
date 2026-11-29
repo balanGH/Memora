@@ -192,7 +192,7 @@ export const api = {
   placeMedia: (key: string) =>
     req<{ items: MediaItem[] }>(`/api/places/media?key=${encodeURIComponent(key)}`),
   geoMedia: (sort: 'newest' | 'oldest' = 'newest') =>
-    req<{ items: MediaItem[] }>(`/api/geo/media?sort=${sort}`),
+    req<{ items: MediaItem[]; total?: number }>(`/api/geo/media?sort=${sort}`),
   tileStats: () => req<{ tiles: number; bytes: number }>('/api/tiles/stats'),
   clearTiles: () =>
     req<{ cleared: { tiles: number; bytes: number } }>('/api/tiles/clear', {

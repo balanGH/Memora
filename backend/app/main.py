@@ -753,7 +753,8 @@ def get_place_media(key: str) -> dict:
 
 @app.get("/api/geo/media")
 def get_geo_media(sort: str = "newest") -> dict:
-    return {"items": repository.geotagged_media(sort=sort)}
+    items = repository.geotagged_media(sort=sort)
+    return {"items": items, "total": repository.geotagged_count()}
 
 
 # --------------------------------------------------------- Map tiles --------

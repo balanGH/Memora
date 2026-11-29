@@ -884,7 +884,7 @@ def list_places() -> list[dict]:
     rows = conn.execute(
         """SELECT id, thumb_path, gps_lat, gps_lon, taken_at
            FROM media
-           WHERE gps_lat IS NOT NULL AND gps_lon IS NOT NULL AND is_trashed = 0
+           WHERE gps_lat IS NOT NULL AND gps_lon IS NOT NULL AND is_trashed = 0 AND is_hidden = 0
            ORDER BY taken_at DESC"""
     ).fetchall()
 
@@ -906,8 +906,21 @@ def list_places() -> list[dict]:
     return sorted(clusters.values(), key=lambda c: c["count"], reverse=True)
 
 
-def geotagged_media(limit: int = 5000, sort: str = "newest") -> list[dict]:
+GEO_LIMIT = 50000
+
+
+def geotagged_count() -> int:
+    """How many photos can appear on the map (shown so a cap is never silent)."""
+    return get_conn().execute(
+        """SELECT COUNT(*) FROM media WHERE gps_lat IS NOT NULL AND gps_lon IS NOT NULL
+           AND is_trashed = 0 AND is_hidden = 0"""
+    ).fetchone()[0]
+
+
+def geotagged_media(limit: int = GEO_LIMIT, sort: str = "newest") -> list[dict]:
     """All geotagged photos — the timeline that drives the map.
+
+    Hidden and trashed photos are excluded (hidden means hidden everywhere).
 
     ``sort`` is 'newest' (latest photo leads the filmstrip) or 'oldest'
     (chronological). Anything else falls back to newest.
@@ -918,7 +931,7 @@ def geotagged_media(limit: int = 5000, sort: str = "newest") -> list[dict]:
         f"""SELECT id, filename, kind, width, height, taken_at, thumb_path,
                   is_favorite, gps_lat, gps_lon
            FROM media
-           WHERE gps_lat IS NOT NULL AND gps_lon IS NOT NULL AND is_trashed = 0
+           WHERE gps_lat IS NOT NULL AND gps_lon IS NOT NULL AND is_trashed = 0 AND is_hidden = 0
            ORDER BY taken_at {order}
            LIMIT ?""",
         (limit,),
@@ -940,7 +953,7 @@ def media_for_place(key: str, limit: int = 500) -> list[dict]:
         """SELECT id, filename, kind, width, height, taken_at, thumb_path,
                   is_favorite, gps_lat, gps_lon
            FROM media
-           WHERE gps_lat BETWEEN ? AND ? AND gps_lon BETWEEN ? AND ? AND is_trashed = 0
+           WHERE gps_lat BETWEEN ? AND ? AND gps_lon BETWEEN ? AND ? AND is_trashed = 0 AND is_hidden = 0
            ORDER BY taken_at DESC""",
         (lat_c - half, lat_c + half, lon_c - half, lon_c + half),
     ).fetchall()
