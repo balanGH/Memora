@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Box,
@@ -11,6 +11,10 @@ import {
   DialogActions,
   TextField,
   MenuItem,
+  Menu,
+  ListItemIcon,
+  ListItemText,
+  ListSubheader,
   IconButton,
   Chip,
   Divider,
@@ -18,9 +22,12 @@ import {
   ToggleButtonGroup,
   Tooltip,
   Avatar,
-  Snackbar,
   Alert,
-  Checkbox
+  Checkbox,
+  FormControlLabel,
+  Switch,
+  InputAdornment,
+  CircularProgress
 } from '@mui/material'
 import HubIcon from '@mui/icons-material/Hub'
 import AddIcon from '@mui/icons-material/Add'
@@ -29,101 +36,116 @@ import EditIcon from '@mui/icons-material/Edit'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh'
 import CenterFocusStrongIcon from '@mui/icons-material/CenterFocusStrong'
-import ForceGraph from '../components/ForceGraph'
 import FamilyRestroomIcon from '@mui/icons-material/FamilyRestroom'
-import { api, personFaceUrl } from '../api/client'
+import SearchIcon from '@mui/icons-material/Search'
+import CheckCircleIcon from '@mui/icons-material/CheckCircle'
+import GridViewIcon from '@mui/icons-material/GridView'
+import PhotoLibraryIcon from '@mui/icons-material/PhotoLibrary'
+import ForceGraph from '../components/ForceGraph'
+import FamilyTree from '../components/FamilyTree'
+import { ApiError, api, personFaceUrl } from '../api/client'
 import type {
   FamilySuggestion,
   Person,
+  RelationEdge,
   RelationGraph,
+  RelationKind,
   RelationSuggestion
 } from '../api/types'
 import { useNotify } from '../context/FeedbackContext'
-
-// Preset relationship types → label, direction, and edge color.
-interface Preset {
-  key: string
-  title: string
-  label: string
-  directed: boolean
-  color: string
-}
-const PRESETS: Preset[] = [
-  { key: 'parent', title: 'Parent of', label: 'parent', directed: true, color: '#e57373' },
-  { key: 'child', title: 'Child of', label: 'child', directed: true, color: '#e57373' },
-  { key: 'spouse', title: 'Spouse', label: 'spouse', directed: false, color: '#ba68c8' },
-  { key: 'sibling', title: 'Sibling', label: 'sibling', directed: false, color: '#4fc3f7' },
-  { key: 'friend', title: 'Friend', label: 'friend', directed: false, color: '#81c784' },
-  { key: 'colleague', title: 'Colleague', label: 'colleague', directed: false, color: '#ffb74d' },
-  { key: 'custom', title: 'Custom', label: '', directed: false, color: '#8ab4f8' }
-]
-
-const COLOR_BY_WORD: Record<string, string> = {
-  parent: '#e57373', child: '#e57373', mother: '#e57373', father: '#e57373',
-  mom: '#e57373', dad: '#e57373', son: '#e57373', daughter: '#e57373',
-  spouse: '#ba68c8', wife: '#ba68c8', husband: '#ba68c8', partner: '#ba68c8',
-  sibling: '#4fc3f7', brother: '#4fc3f7', sister: '#4fc3f7',
-  friend: '#81c784', colleague: '#ffb74d', cousin: '#4dd0e1'
-}
-function edgeColor(label: string): string {
-  const w = label.trim().toLowerCase()
-  return COLOR_BY_WORD[w] ?? '#8ab4f8'
-}
+import {
+  PRESETS,
+  type Draft,
+  draftError,
+  draftToBatch,
+  draftToInput,
+  edgeColor,
+  edgeKind,
+  edgeLabel,
+  edgeToDraft,
+  filterGraph,
+  matchingIds,
+  presetFor,
+  relationPhrase,
+  toggleTarget
+} from '../relations/relationTypes'
 
 const LEGEND = [
-  { c: '#e57373', t: 'Parent/child' },
-  { c: '#ba68c8', t: 'Spouse' },
-  { c: '#4fc3f7', t: 'Sibling' },
-  { c: '#81c784', t: 'Friend' },
-  { c: '#ffb74d', t: 'Colleague' },
+  ...PRESETS.filter((p) => p.kind !== 'custom' && p.kind !== 'child').map((p) => ({
+    c: p.color,
+    t: p.kind === 'parent' ? 'Parent/child' : p.title
+  })),
   { c: '#8ab4f8', t: 'Other' }
 ]
 
+const EMPTY_DRAFT: Draft = { a: null, b: [], kind: 'friend', label: '', directed: false }
+
+function describeError(e: unknown): string {
+  if (e instanceof ApiError) {
+    const d = e.detail as { message?: string } | string
+    return typeof d === 'string' ? d : (d?.message ?? e.message)
+  }
+  return String(e)
+}
+
 export default function RelationsPage(): JSX.Element {
-  const notify = useNotify()
   const navigate = useNavigate()
+  const notify = useNotify()
   const [graph, setGraph] = useState<RelationGraph>({ nodes: [], edges: [] })
   const [people, setPeople] = useState<Person[]>([])
   const [suggestions, setSuggestions] = useState<RelationSuggestion[]>([])
   const [family, setFamily] = useState<FamilySuggestion[]>([])
   const [loaded, setLoaded] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
+  // editor
   const [dialog, setDialog] = useState(false)
-  const [aId, setAId] = useState('')
-  const [bId, setBId] = useState('')
-  const [preset, setPreset] = useState('friend')
-  const [custom, setCustom] = useState('')
-  const [customDirected, setCustomDirected] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT)
   const [editingId, setEditingId] = useState<number | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [conflict, setConflict] = useState<RelationEdge | null>(null)
+  const [targetFilter, setTargetFilter] = useState('')
+  // per-person menu in the family tree (✎ button / right-click)
+  const [personMenu, setPersonMenu] = useState<{ id: number; anchor: Element } | null>(null)
+
+  // graph view
   const [resetSignal, setResetSignal] = useState(0)
-  const [graphMode, setGraphMode] = useState<'force' | 'tree'>('force')
+  const [graphMode, setGraphMode] = useState<'force' | 'tree'>('tree')
+  const [showOthers, setShowOthers] = useState(true)
+  const [query, setQuery] = useState('')
+  const [kinds, setKinds] = useState<RelationKind[]>([])
   const [selEdges, setSelEdges] = useState<Set<number>>(new Set())
+
+  // auto-connect (preview → confirm)
   const [autoOpen, setAutoOpen] = useState(false)
   const [minShared, setMinShared] = useState('2')
   const [autoBusy, setAutoBusy] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
+  const [proposals, setProposals] = useState<RelationSuggestion[] | null>(null)
+  const [chosen, setChosen] = useState<Set<string>>(new Set())
 
-  const load = useCallback(() => {
-    api.relations().then(setGraph)
-    api.relationSuggestions().then((r) => setSuggestions(r.suggestions))
-    api.familySuggestions().then((r) => setFamily(r.suggestions))
+  const load = useCallback(async () => {
+    try {
+      const [g, s, f, p] = await Promise.all([
+        api.relations(),
+        api.relationSuggestions(),
+        api.familySuggestions(),
+        api.people(true)
+      ])
+      setGraph(g)
+      setSuggestions(s.suggestions)
+      setFamily(f.suggestions)
+      setPeople(p.people)
+      setLoadError(null)
+    } catch (e) {
+      setLoadError(describeError(e))
+    } finally {
+      setLoaded(true)
+    }
   }, [])
   useEffect(() => {
-    Promise.all([
-      api.relations().then(setGraph),
-      api.relationSuggestions().then((r) => setSuggestions(r.suggestions)),
-      api.familySuggestions().then((r) => setFamily(r.suggestions)),
-      api.people(true).then((r) => setPeople(r.people))
-    ])
-      .catch((e) => notify(`Couldn't load relationships: ${String(e)}`, { severity: 'error' }))
-      .finally(() => setLoaded(true))
-  }, [])
-
-  const acceptParent = async (parent: number, child: number): Promise<void> => {
-    await api.addRelation(parent, child, 'parent', true)
     load()
-  }
+  }, [load])
 
   const nameOf = useCallback(
     (id: number): string => {
@@ -133,116 +155,208 @@ export default function RelationsPage(): JSX.Element {
     [graph.nodes, people]
   )
 
-  const openDialog = (a = '', b = ''): void => {
+  // ---- editor -------------------------------------------------------------
+
+  const openDialog = (init: Partial<Draft> = {}): void => {
     setEditingId(null)
-    setAId(a)
-    setBId(b)
-    setPreset('friend')
-    setCustom('')
-    setCustomDirected(false)
+    setDraft({ ...EMPTY_DRAFT, ...init })
+    setSaveError(null)
+    setConflict(null)
+    setTargetFilter('')
     setDialog(true)
   }
 
-  const openEdit = (edge: RelationGraph['edges'][number]): void => {
-    const lbl = (edge.label || '').toLowerCase()
-    const match = PRESETS.find(
-      (p) => p.key !== 'custom' && p.label === lbl && p.directed === !!edge.directed
-    )
+  const openEdit = (edge: RelationEdge): void => {
     setEditingId(edge.id)
-    setAId(String(edge.person_a))
-    setBId(String(edge.person_b))
-    if (match) {
-      setPreset(match.key)
-      setCustom('')
-      setCustomDirected(false)
-    } else {
-      setPreset('custom')
-      setCustom(edge.label)
-      setCustomDirected(!!edge.directed)
-    }
+    setDraft(edgeToDraft(edge))
+    setSaveError(null)
+    setConflict(null)
+    setTargetFilter('')
     setDialog(true)
   }
 
-  const addRelation = async (): Promise<void> => {
-    const a = Number(aId)
-    const b = Number(bId)
-    if (!a || !b || a === b) return
-    const p = PRESETS.find((x) => x.key === preset)!
-    const label = p.key === 'custom' ? custom.trim() : p.label
-    const directed = p.key === 'custom' ? customDirected : p.directed
+  // Adding to several people at once: one transaction, existing pairs skipped.
+  const saveBatch = async (): Promise<void> => {
+    const r = await api.addRelationsBatch(draftToBatch(draft))
+    const skipped = r.conflicts.map(
+      (c) => `${nameOf(c.person)} (already ${edgeLabel(c.existing)})`
+    )
+    const failed = r.errors.map((x) => `${nameOf(x.person)}: ${x.error}`)
+    if (r.created.length === 0) {
+      setSaveError(
+        ['Nothing was added.', skipped.length ? `Already linked: ${skipped.join(', ')}.` : '', ...failed]
+          .filter(Boolean)
+          .join(' ')
+      )
+      return
+    }
+    setDialog(false)
+    const what = presetFor(draft.kind).kind === 'custom' ? draft.label.trim() : presetFor(draft.kind).title
+    const msg = `Added ${r.created.length} × “${what}” for ${nameOf(draft.a as number)}`
+    notify(
+      skipped.length || failed.length
+        ? `${msg} · skipped ${[...skipped, ...failed].join(', ')}`
+        : msg,
+      { severity: skipped.length || failed.length ? 'warning' : 'success' }
+    )
+    load()
+  }
+
+  const save = async (replace = false): Promise<void> => {
+    const problem = draftError(draft)
+    if (problem) {
+      setSaveError(problem)
+      return
+    }
     setSaving(true)
+    setSaveError(null)
     try {
-      // When editing, remove the original first so changing the people pair
-      // doesn't leave a stale relation behind.
-      if (editingId !== null) await api.deleteRelation(editingId)
-      await api.addRelation(a, b, label, directed)
+      if (editingId === null && draft.b.length > 1) {
+        await saveBatch()
+        return
+      }
+      const input = { ...draftToInput(draft), replace }
+      if (editingId !== null) await api.updateRelation(editingId, input)
+      else await api.addRelation(input)
       setDialog(false)
-      setEditingId(null)
+      setConflict(null)
+      notify(editingId !== null ? 'Relationship updated' : 'Relationship saved')
       load()
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        const existing = (e.detail as { existing?: RelationEdge })?.existing ?? null
+        setConflict(existing)
+        setSaveError(
+          existing
+            ? `${nameOf(existing.person_a)} and ${nameOf(existing.person_b)} are already linked as “${edgeLabel(existing)}”.`
+            : describeError(e)
+        )
+      } else {
+        setSaveError(describeError(e))
+      }
     } finally {
       setSaving(false)
     }
   }
 
   const removeRelation = async (id: number): Promise<void> => {
-    await api.deleteRelation(id)
-    setSelEdges((prev) => {
-      const n = new Set(prev)
-      n.delete(id)
-      return n
+    try {
+      await api.deleteRelation(id)
+      setSelEdges((prev) => {
+        const n = new Set(prev)
+        n.delete(id)
+        return n
+      })
+      load()
+    } catch (e) {
+      notify(`Couldn't delete: ${describeError(e)}`, { severity: 'error' })
+    }
+  }
+
+  const deleteWithUndo = async (edge: RelationEdge): Promise<void> => {
+    try {
+      await api.deleteRelation(edge.id)
+    } catch (e) {
+      notify(`Couldn't delete: ${describeError(e)}`, { severity: 'error' })
+      return
+    }
+    load()
+    const { phrase, other } = relationPhrase(edge, edge.person_a)
+    notify(`Removed: ${nameOf(edge.person_a)} · ${phrase.toLowerCase()} · ${nameOf(other)}`, {
+      undo: async () => {
+        await api.addRelation(draftToInput(edgeToDraft(edge)))
+        load()
+      }
     })
+  }
+
+  const deleteMany = async (ids: number[]): Promise<void> => {
+    try {
+      await Promise.all(ids.map((id) => api.deleteRelation(id)))
+      notify(`Deleted ${ids.length} relationship${ids.length === 1 ? '' : 's'}`)
+    } catch (e) {
+      notify(`Some deletions failed: ${describeError(e)}`, { severity: 'error' })
+    }
+    setSelEdges(new Set())
     load()
   }
+
+  // ---- filtering ----------------------------------------------------------
+
+  const view = useMemo(() => filterGraph(graph, { query, kinds }), [graph, query, kinds])
+  const highlight = useMemo(() => matchingIds(graph, query), [graph, query])
+  const filtering = query.trim() !== '' || kinds.length > 0
+  const toggleKind = (k: RelationKind): void =>
+    setKinds((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]))
 
   const toggleEdgeSel = (id: number): void => {
     setSelEdges((prev) => {
       const n = new Set(prev)
-      n.has(id) ? n.delete(id) : n.add(id)
+      if (n.has(id)) n.delete(id)
+      else n.add(id)
       return n
     })
   }
-  const allSelected = graph.edges.length > 0 && selEdges.size === graph.edges.length
+  const allSelected = view.edges.length > 0 && view.edges.every((e) => selEdges.has(e.id))
   const toggleSelectAll = (): void => {
-    setSelEdges(allSelected ? new Set() : new Set(graph.edges.map((e) => e.id)))
-  }
-
-  const deleteSelected = async (): Promise<void> => {
-    if (selEdges.size === 0) return
-    await Promise.all([...selEdges].map((id) => api.deleteRelation(id)))
-    setSelEdges(new Set())
-    load()
+    setSelEdges(allSelected ? new Set() : new Set(view.edges.map((e) => e.id)))
   }
 
   const clearAll = async (): Promise<void> => {
     if (graph.edges.length === 0) return
-    if (!window.confirm(`Delete all ${graph.edges.length} relationships?`)) return
-    await Promise.all(graph.edges.map((e) => api.deleteRelation(e.id)))
-    setSelEdges(new Set())
-    load()
+    if (!window.confirm(`Delete all ${graph.edges.length} relationships? This can't be undone.`))
+      return
+    await deleteMany(graph.edges.map((e) => e.id))
   }
 
+  // ---- auto-connect -------------------------------------------------------
 
-  const runAutoConnect = async (): Promise<void> => {
+  const pairKey = (p: { a: number; b: number }): string => `${p.a}-${p.b}`
+
+  const previewAuto = async (): Promise<void> => {
     setAutoBusy(true)
     try {
-      const r = await api.autoConnectRelations(Math.max(1, Number(minShared) || 2))
-      setAutoOpen(false)
-      load()
-      setToast(
-        r.created > 0
-          ? `Auto-connected ${r.created} relationship${r.created === 1 ? '' : 's'} — rename them below`
-          : 'No new co-occurring pairs to connect'
-      )
+      const r = await api.autoConnectPreview(Math.max(1, Number(minShared) || 2))
+      setProposals(r.pairs)
+      setChosen(new Set())
+    } catch (e) {
+      notify(`Couldn't load proposals: ${describeError(e)}`, { severity: 'error' })
     } finally {
       setAutoBusy(false)
     }
   }
 
-  // Grid of selectable people (avatar + name) used in the add/edit dialog.
+  const confirmAuto = async (): Promise<void> => {
+    const pairs = (proposals ?? []).filter((p) => chosen.has(pairKey(p)))
+    if (pairs.length === 0) return
+    setAutoBusy(true)
+    try {
+      const r = await api.autoConnectConfirm(pairs.map((p) => ({ a: p.a, b: p.b })))
+      closeAuto()
+      notify(`Connected ${r.created} pair${r.created === 1 ? '' : 's'} as “appears with”, edit them to set the type`)
+      load()
+    } catch (e) {
+      notify(`Couldn't connect: ${describeError(e)}`, { severity: 'error' })
+    } finally {
+      setAutoBusy(false)
+    }
+  }
+
+  const closeAuto = (): void => {
+    setAutoOpen(false)
+    setProposals(null)
+    setChosen(new Set())
+  }
+
+  // ---- rendering helpers --------------------------------------------------
+
+  // Grid of selectable people (avatar + name) used in the editor.
   const renderPeopleGrid = (
-    value: string,
-    onChange: (v: string) => void,
-    exclude?: string
+    selected: number[],
+    onPick: (v: number) => void,
+    exclude: number | null,
+    multi = false,
+    filter = ''
   ): JSX.Element => (
     <Box
       sx={{
@@ -256,14 +370,27 @@ export default function RelationsPage(): JSX.Element {
       }}
     >
       {people
-        .filter((p) => String(p.id) !== exclude)
+        .filter((p) => p.id !== exclude)
+        .filter((p) =>
+          (p.name ?? `unnamed #${p.id}`).toLowerCase().includes(filter.trim().toLowerCase())
+        )
         .map((p) => {
-          const on = value === String(p.id)
+          const on = selected.includes(p.id)
           return (
             <Box
               key={p.id}
-              onClick={() => onChange(String(p.id))}
+              role="button"
+              tabIndex={0}
+              aria-pressed={on}
+              onClick={() => onPick(p.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  onPick(p.id)
+                }
+              }}
               sx={{
+                position: 'relative',
                 cursor: 'pointer',
                 textAlign: 'center',
                 p: 0.75,
@@ -273,6 +400,12 @@ export default function RelationsPage(): JSX.Element {
                 bgcolor: (t) => (on ? t.palette.action.selected : 'transparent')
               }}
             >
+              {multi && on && (
+                <CheckCircleIcon
+                  color="primary"
+                  sx={{ position: 'absolute', top: 4, right: 4, fontSize: 18, bgcolor: 'background.paper', borderRadius: '50%' }}
+                />
+              )}
               <Avatar src={personFaceUrl(p.id)} sx={{ width: 44, height: 44, mx: 'auto', mb: 0.5 }} />
               <Typography variant="caption" noWrap sx={{ display: 'block' }}>
                 {p.name ?? `Unnamed #${p.id}`}
@@ -283,27 +416,53 @@ export default function RelationsPage(): JSX.Element {
     </Box>
   )
 
-  const gnodes = graph.nodes.map((n) => ({
-    id: n.id,
-    name: n.name,
-    photo_count: n.photo_count
-  }))
-  const gedges = graph.edges.map((e) => ({
+  const gnodes = view.nodes.map((n) => ({ id: n.id, name: n.name, photo_count: n.photo_count }))
+  // Network view: "A child of B" is drawn as "B parent of A" so every
+  // parent/child arrow (and the layout's hierarchy bias) points downwards.
+  const gedges = view.edges.map((e) => {
+    const child = edgeKind(e) === 'child'
+    return {
+      id: e.id,
+      a: child ? e.person_b : e.person_a,
+      b: child ? e.person_a : e.person_b,
+      label: child ? 'parent' : edgeLabel(e),
+      directed: !!e.directed,
+      color: edgeColor(e)
+    }
+  })
+  // Family tree view: raw edges with their kind; the layout normalises them.
+  const fedges = view.edges.map((e) => ({
     id: e.id,
     a: e.person_a,
     b: e.person_b,
+    kind: edgeKind(e),
     label: e.label,
     directed: !!e.directed
   }))
+  const preset = presetFor(draft.kind)
+  const draftProblem = draftError(draft)
 
   return (
-    <Box sx={{ height: '100%', overflow: 'auto', p: 3 }}>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
+    <Box sx={{ height: '100%', overflow: 'auto', p: { xs: 2, md: 3 } }}>
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={1}
+        sx={{ mb: 0.5, flexWrap: 'wrap', rowGap: 1 }}
+      >
         <HubIcon color="primary" />
         <Typography variant="h5" sx={{ fontWeight: 600, flex: 1 }}>
-          Relations
+          People graph
         </Typography>
-        <Tooltip title="Create links automatically from people photographed together">
+        <ToggleButtonGroup size="small" exclusive value="graph" aria-label="People view">
+          <ToggleButton value="people" onClick={() => navigate('/people')}>
+            <GridViewIcon fontSize="small" sx={{ mr: 0.5 }} /> People
+          </ToggleButton>
+          <ToggleButton value="graph">
+            <HubIcon fontSize="small" sx={{ mr: 0.5 }} /> Graph
+          </ToggleButton>
+        </ToggleButtonGroup>
+        <Tooltip title="Propose links between people photographed together. You choose which to save.">
           <span>
             <Button
               variant="outlined"
@@ -325,11 +484,25 @@ export default function RelationsPage(): JSX.Element {
         </Button>
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        Graph or Tree view · drag faces · scroll to zoom · hover to focus · click a face to
-        open that person. Edit or delete relationships in the list below.
+        Family tree (parents above children) or Network view · scroll to zoom · drag to pan · click a
+        face to open that person&apos;s photos. Nothing is linked unless you save it.
       </Typography>
 
-      {/* Family (parent/child) suggestions from estimated ages */}
+      {loadError && (
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={() => load()}>
+              Retry
+            </Button>
+          }
+        >
+          Couldn&apos;t load relationships: {loadError}
+        </Alert>
+      )}
+
+      {/* Family (parent/child) hints from estimated ages: open the editor to confirm */}
       {family.length > 0 && (
         <Box sx={{ mb: 2 }}>
           <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 0.5 }}>
@@ -340,7 +513,7 @@ export default function RelationsPage(): JSX.Element {
             {family.map((f) => (
               <Chip
                 key={`${f.parent}-${f.child}`}
-                onClick={() => acceptParent(f.parent, f.child)}
+                onClick={() => openDialog({ a: f.parent, b: [f.child], kind: 'parent' })}
                 avatar={<Avatar src={personFaceUrl(f.parent)} />}
                 label={`${f.parent_name ?? 'Unnamed'} (${f.parent_age}) → ${
                   f.child_name ?? 'Unnamed'
@@ -352,12 +525,13 @@ export default function RelationsPage(): JSX.Element {
             ))}
           </Stack>
           <Typography variant="caption" color="text.secondary">
-            Guessed from face age estimates — confirm before trusting. Click to add.
+            Guessed from face age estimates. Click to review and confirm; nothing is saved
+            automatically.
           </Typography>
         </Box>
       )}
 
-      {/* Suggestions */}
+      {/* Co-occurrence hints */}
       {suggestions.length > 0 && (
         <Box sx={{ mb: 2 }}>
           <Stack direction="row" alignItems="center" spacing={0.5} sx={{ mb: 0.5 }}>
@@ -368,7 +542,7 @@ export default function RelationsPage(): JSX.Element {
             {suggestions.map((s) => (
               <Chip
                 key={`${s.a}-${s.b}`}
-                onClick={() => openDialog(String(s.a), String(s.b))}
+                onClick={() => openDialog({ a: s.a, b: [s.b] })}
                 label={`${s.a_name ?? 'Unnamed'} + ${s.b_name ?? 'Unnamed'} · ${s.shared}`}
                 variant="outlined"
                 icon={<AddIcon />}
@@ -378,7 +552,11 @@ export default function RelationsPage(): JSX.Element {
         </Box>
       )}
 
-      {loaded && graph.edges.length === 0 ? (
+      {!loaded ? (
+        <Box sx={{ height: 300, display: 'grid', placeItems: 'center' }}>
+          <CircularProgress />
+        </Box>
+      ) : graph.edges.length === 0 ? (
         <Box
           sx={{
             height: 300,
@@ -387,10 +565,11 @@ export default function RelationsPage(): JSX.Element {
             alignItems: 'center',
             justifyContent: 'center',
             color: 'text.secondary',
-            gap: 1
+            gap: 1,
+            textAlign: 'center'
           }}
         >
-          <Typography variant="h6">No relations yet</Typography>
+          <Typography variant="h6">No relationships yet</Typography>
           <Typography variant="body2">
             {people.length < 2
               ? 'You need at least two people. Let AI processing finish first.'
@@ -399,6 +578,56 @@ export default function RelationsPage(): JSX.Element {
         </Box>
       ) : (
         <>
+          {/* Search + type filters */}
+          <Stack
+            direction={{ xs: 'column', sm: 'row' }}
+            spacing={1}
+            alignItems={{ sm: 'center' }}
+            sx={{ mb: 1.5 }}
+          >
+            <TextField
+              size="small"
+              placeholder="Search people"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              inputProps={{ 'aria-label': 'Search people in the graph' }}
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchIcon fontSize="small" />
+                  </InputAdornment>
+                )
+              }}
+              sx={{ minWidth: 220 }}
+            />
+            <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75 }}>
+              {PRESETS.map((p) => {
+                const on = kinds.includes(p.kind)
+                return (
+                  <Chip
+                    key={p.kind}
+                    size="small"
+                    label={p.kind === 'custom' ? 'Custom' : p.title.replace(' of', '')}
+                    onClick={() => toggleKind(p.kind)}
+                    variant={on ? 'filled' : 'outlined'}
+                    aria-pressed={on}
+                    sx={on ? { bgcolor: p.color, color: '#111' } : { borderColor: p.color }}
+                  />
+                )
+              })}
+              {filtering && (
+                <Chip
+                  size="small"
+                  label="Clear filters"
+                  onClick={() => {
+                    setQuery('')
+                    setKinds([])
+                  }}
+                />
+              )}
+            </Stack>
+          </Stack>
+
           <Box
             sx={{
               border: (t) => `1px solid ${t.palette.divider}`,
@@ -408,34 +637,81 @@ export default function RelationsPage(): JSX.Element {
               bgcolor: (t) => (t.palette.mode === 'dark' ? '#15171c' : '#fafafa')
             }}
           >
-            <ForceGraph
-              nodes={gnodes}
-              edges={gedges}
-              onOpen={(id) => navigate(`/people/${id}`)}
-              edgeColor={edgeColor}
-              resetSignal={resetSignal}
-              layout={graphMode}
-            />
-            {/* Layout toggle */}
-            <ToggleButtonGroup
-              size="small"
-              exclusive
-              value={graphMode}
-              onChange={(_, v) => v && setGraphMode(v)}
-              sx={{
-                position: 'absolute',
-                top: 10,
-                left: 10,
-                bgcolor: 'background.paper',
-                boxShadow: 3
-              }}
+            {view.edges.length === 0 ? (
+              <Box sx={{ height: 300, display: 'grid', placeItems: 'center', color: 'text.secondary' }}>
+                <Typography variant="body2">No relationships match these filters.</Typography>
+              </Box>
+            ) : (
+              graphMode === 'tree' ? (
+                <FamilyTree
+                  nodes={gnodes}
+                  edges={fedges}
+                  onOpen={(id) => navigate(`/people/${id}`)}
+                  colorOf={(e) => edgeColor({ ...e, directed: e.directed ? 1 : 0 })}
+                  labelOf={(e) => edgeLabel({ ...e, directed: e.directed ? 1 : 0 })}
+                  highlight={highlight}
+                  showOthers={showOthers}
+                  resetSignal={resetSignal}
+                  onPersonMenu={(id, anchor) => setPersonMenu({ id, anchor })}
+                  onEditEdge={(id) => {
+                    const edge = graph.edges.find((x) => x.id === id)
+                    if (edge) openEdit(edge)
+                  }}
+                />
+              ) : (
+                <ForceGraph
+                  nodes={gnodes}
+                  edges={gedges}
+                  onOpen={(id) => navigate(`/people/${id}`)}
+                  highlight={highlight}
+                  resetSignal={resetSignal}
+                  layout="force"
+                />
+              )
+            )}
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={{ position: 'absolute', top: 10, left: 10 }}
             >
-              <ToggleButton value="force">Graph</ToggleButton>
-              <ToggleButton value="tree">Tree</ToggleButton>
-            </ToggleButtonGroup>
-            {/* Recenter — always visible; brings faces back if you pan/zoom away */}
+              <ToggleButtonGroup
+                size="small"
+                exclusive
+                value={graphMode}
+                onChange={(_, v) => v && setGraphMode(v)}
+                aria-label="Graph layout"
+                sx={{ bgcolor: 'background.paper', boxShadow: 3 }}
+              >
+                <ToggleButton value="tree">Family tree</ToggleButton>
+                <ToggleButton value="force">Network</ToggleButton>
+              </ToggleButtonGroup>
+              {graphMode === 'tree' && (
+                <FormControlLabel
+                  control={
+                    <Switch
+                      size="small"
+                      checked={showOthers}
+                      onChange={(e) => setShowOthers(e.target.checked)}
+                    />
+                  }
+                  label="Friends & other links"
+                  sx={{
+                    m: 0,
+                    pl: 0.5,
+                    pr: 1.5,
+                    py: 0.25,
+                    borderRadius: 2,
+                    bgcolor: 'background.paper',
+                    boxShadow: 3,
+                    '& .MuiFormControlLabel-label': { fontSize: 13 }
+                  }}
+                />
+              )}
+            </Stack>
             <Tooltip title="Recenter graph">
               <IconButton
+                aria-label="Recenter graph"
                 onClick={() => setResetSignal((n) => n + 1)}
                 sx={{
                   position: 'absolute',
@@ -449,7 +725,6 @@ export default function RelationsPage(): JSX.Element {
                 <CenterFocusStrongIcon />
               </IconButton>
             </Tooltip>
-            {/* legend */}
             <Box
               sx={{
                 position: 'absolute',
@@ -463,7 +738,7 @@ export default function RelationsPage(): JSX.Element {
                 display: 'flex',
                 flexWrap: 'wrap',
                 gap: 1,
-                maxWidth: 320
+                maxWidth: { xs: 300, md: 620 }
               }}
             >
               {LEGEND.map((l) => (
@@ -477,17 +752,17 @@ export default function RelationsPage(): JSX.Element {
             </Box>
           </Box>
 
-          {/* Edit list with selectable / bulk deletion */}
-          <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 3, mb: 1 }}>
+          {/* Relationship list: edit / delete / bulk delete */}
+          <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 3, mb: 1, flexWrap: 'wrap' }}>
             <Typography variant="subtitle2" sx={{ flex: 1 }}>
-              Relationships ({graph.edges.length})
+              Relationships ({filtering ? `${view.edges.length} of ${graph.edges.length}` : graph.edges.length})
             </Typography>
             <Button
               size="small"
               color="error"
               startIcon={<DeleteIcon />}
               disabled={selEdges.size === 0}
-              onClick={deleteSelected}
+              onClick={() => deleteMany([...selEdges])}
             >
               Delete selected ({selEdges.size})
             </Button>
@@ -501,13 +776,14 @@ export default function RelationsPage(): JSX.Element {
               checked={allSelected}
               indeterminate={selEdges.size > 0 && !allSelected}
               onChange={toggleSelectAll}
+              inputProps={{ 'aria-label': 'Select all shown relationships' }}
             />
             <Typography variant="caption" color="text.secondary">
-              Select all
+              Select all shown
             </Typography>
           </Stack>
           <Stack divider={<Divider flexItem />}>
-            {graph.edges.map((e) => (
+            {view.edges.map((e) => (
               <Stack
                 key={e.id}
                 direction="row"
@@ -515,30 +791,30 @@ export default function RelationsPage(): JSX.Element {
                 spacing={1}
                 sx={{
                   py: 0.5,
-                  bgcolor: (t) =>
-                    selEdges.has(e.id) ? t.palette.action.selected : 'transparent'
+                  bgcolor: (t) => (selEdges.has(e.id) ? t.palette.action.selected : 'transparent')
                 }}
               >
                 <Checkbox
                   size="small"
                   checked={selEdges.has(e.id)}
                   onChange={() => toggleEdgeSel(e.id)}
+                  inputProps={{ 'aria-label': `Select ${nameOf(e.person_a)} – ${nameOf(e.person_b)}` }}
                 />
                 <Typography sx={{ fontWeight: 500 }}>{nameOf(e.person_a)}</Typography>
                 <Chip
                   size="small"
-                  label={`${e.label || 'related'}${e.directed ? ' →' : ''}`}
-                  sx={{ bgcolor: edgeColor(e.label), color: '#111' }}
+                  label={`${edgeKind(e) === 'parent' ? 'parent of' : edgeKind(e) === 'child' ? 'child of' : edgeLabel(e)}${e.directed ? ' →' : ''}`}
+                  sx={{ bgcolor: edgeColor(e), color: '#111' }}
                 />
                 <Typography sx={{ fontWeight: 500 }}>{nameOf(e.person_b)}</Typography>
                 <Box sx={{ flex: 1 }} />
                 <Tooltip title="Edit this relation">
-                  <IconButton size="small" onClick={() => openEdit(e)}>
+                  <IconButton size="small" aria-label="Edit relation" onClick={() => openEdit(e)}>
                     <EditIcon fontSize="small" />
                   </IconButton>
                 </Tooltip>
                 <Tooltip title="Delete this relation">
-                  <IconButton size="small" onClick={() => removeRelation(e.id)}>
+                  <IconButton size="small" aria-label="Delete relation" onClick={() => removeRelation(e.id)}>
                     <DeleteIcon fontSize="small" />
                   </IconButton>
                 </Tooltip>
@@ -548,8 +824,100 @@ export default function RelationsPage(): JSX.Element {
         </>
       )}
 
+
+      {/* Person menu (family tree): add / edit / delete this person's relationships */}
+      <Menu
+        open={!!personMenu}
+        anchorEl={personMenu?.anchor}
+        onClose={() => setPersonMenu(null)}
+        anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+        slotProps={{ paper: { sx: { minWidth: 280, maxWidth: 360 } } }}
+      >
+        {personMenu && [
+          <ListSubheader key="h" sx={{ lineHeight: '36px', fontWeight: 600 }}>
+            {nameOf(personMenu.id)}
+          </ListSubheader>,
+          <MenuItem
+            key="add"
+            onClick={() => {
+              const id = personMenu.id
+              setPersonMenu(null)
+              openDialog({ a: id })
+            }}
+          >
+            <ListItemIcon>
+              <AddIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText primary="Add relationship…" secondary="Pick one or more people" />
+          </MenuItem>,
+          ...(() => {
+            const mine = graph.edges.filter(
+              (e) => e.person_a === personMenu.id || e.person_b === personMenu.id
+            )
+            if (mine.length === 0) return []
+            return [
+              <Divider key="d1" />,
+              ...mine.map((e) => {
+                const { phrase, other } = relationPhrase(e, personMenu.id)
+                return (
+                  <MenuItem
+                    key={e.id}
+                    onClick={() => {
+                      setPersonMenu(null)
+                      openEdit(e)
+                    }}
+                  >
+                    <ListItemIcon>
+                      <Avatar src={personFaceUrl(other)} sx={{ width: 26, height: 26 }} />
+                    </ListItemIcon>
+                    <ListItemText
+                      // a full statement avoids "Arjun · Child of" reading
+                      // as "Arjun is the child"
+                      primary={
+                        /( of| →| ←)$/.test(phrase)
+                          ? `${phrase} ${nameOf(other)}`
+                          : `${phrase} · ${nameOf(other)}`
+                      }
+                      primaryTypographyProps={{ sx: { color: edgeColor(e), fontWeight: 500 } }}
+                    />
+                    <EditIcon fontSize="small" sx={{ color: 'text.secondary', ml: 1 }} />
+                    <IconButton
+                      size="small"
+                      aria-label={`Delete relationship with ${nameOf(other)}`}
+                      onClick={(ev) => {
+                        ev.stopPropagation()
+                        setPersonMenu(null)
+                        deleteWithUndo(e)
+                      }}
+                      sx={{ ml: 0.5 }}
+                    >
+                      <DeleteIcon fontSize="small" />
+                    </IconButton>
+                  </MenuItem>
+                )
+              })
+            ]
+          })(),
+          <Divider key="d2" />,
+          <MenuItem
+            key="photos"
+            onClick={() => {
+              const id = personMenu.id
+              setPersonMenu(null)
+              navigate(`/people/${id}`)
+            }}
+          >
+            <ListItemIcon>
+              <PhotoLibraryIcon fontSize="small" />
+            </ListItemIcon>
+            <ListItemText primary="Open photos" />
+          </MenuItem>
+        ]}
+      </Menu>
+
       {/* Add / edit relation dialog */}
-      <Dialog open={dialog} onClose={() => setDialog(false)} maxWidth="sm" fullWidth>
+      <Dialog open={dialog} onClose={() => !saving && setDialog(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{editingId !== null ? 'Edit relation' : 'Add relation'}</DialogTitle>
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
@@ -557,7 +925,11 @@ export default function RelationsPage(): JSX.Element {
               <Typography variant="caption" color="text.secondary">
                 Person
               </Typography>
-              {renderPeopleGrid(aId, setAId)}
+              {renderPeopleGrid(
+                draft.a === null ? [] : [draft.a],
+                (a) => setDraft((d) => ({ ...d, a, b: d.b.filter((x) => x !== a) })),
+                null
+              )}
             </Box>
 
             <Box>
@@ -567,28 +939,22 @@ export default function RelationsPage(): JSX.Element {
               <Box
                 sx={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(3, 1fr)',
+                  gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(4, 1fr)' },
                   gap: 1,
                   mt: 0.5
                 }}
               >
                 {PRESETS.map((p) => {
-                  const on = preset === p.key
+                  const on = draft.kind === p.kind
                   return (
                     <Button
-                      key={p.key}
-                      onClick={() => setPreset(p.key)}
+                      key={p.kind}
+                      onClick={() => setDraft((d) => ({ ...d, kind: p.kind }))}
                       variant={on ? 'contained' : 'outlined'}
                       size="small"
+                      aria-pressed={on}
                       startIcon={
-                        <Box
-                          sx={{
-                            width: 10,
-                            height: 10,
-                            borderRadius: '50%',
-                            bgcolor: p.color
-                          }}
-                        />
+                        <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: p.color }} />
                       }
                       sx={{
                         justifyContent: 'flex-start',
@@ -603,21 +969,23 @@ export default function RelationsPage(): JSX.Element {
               </Box>
             </Box>
 
-            {preset === 'custom' && (
+            {draft.kind === 'custom' && (
               <Stack direction="row" spacing={1} alignItems="center">
                 <TextField
                   label="Label"
                   placeholder="cousin, mentor…"
-                  value={custom}
-                  onChange={(e) => setCustom(e.target.value)}
+                  value={draft.label}
+                  onChange={(e) => setDraft((d) => ({ ...d, label: e.target.value }))}
+                  inputProps={{ maxLength: 60 }}
                   fullWidth
                 />
-                <Tooltip title="Directed (A → B)">
+                <Tooltip title="Directed (Person → Related to)">
                   <ToggleButton
                     size="small"
                     value="dir"
-                    selected={customDirected}
-                    onChange={() => setCustomDirected((d) => !d)}
+                    selected={draft.directed}
+                    aria-label="Directed relationship"
+                    onChange={() => setDraft((d) => ({ ...d, directed: !d.directed }))}
                   >
                     →
                   </ToggleButton>
@@ -626,75 +994,212 @@ export default function RelationsPage(): JSX.Element {
             )}
 
             <Box>
-              <Typography variant="caption" color="text.secondary">
-                {PRESETS.find((p) => p.key === preset)?.directed
-                  ? 'Related to (target)'
-                  : 'Related to'}
-              </Typography>
-              {renderPeopleGrid(bId, setBId, aId)}
+              <Stack direction="row" alignItems="center" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
+                <Typography variant="caption" color="text.secondary" sx={{ flex: 1 }}>
+                  {preset.kind === 'parent'
+                    ? 'Is a parent of'
+                    : preset.kind === 'child'
+                      ? 'Is a child of'
+                      : 'Related to'}
+                  {editingId === null
+                    ? draft.b.length > 1
+                      ? ` · ${draft.b.length} people selected`
+                      : ' · pick one or more'
+                    : ''}
+                </Typography>
+                {editingId === null && draft.b.length > 0 && (
+                  <Button size="small" onClick={() => setDraft((d) => ({ ...d, b: [] }))}>
+                    Clear
+                  </Button>
+                )}
+                {people.length > 8 && (
+                  <TextField
+                    size="small"
+                    placeholder="Filter names"
+                    value={targetFilter}
+                    onChange={(e) => setTargetFilter(e.target.value)}
+                    inputProps={{ 'aria-label': 'Filter people to relate to' }}
+                    sx={{ width: 170 }}
+                  />
+                )}
+              </Stack>
+              {/* the grids scroll: keep the whole selection visible */}
+              {editingId === null && draft.a !== null && draft.b.length > 0 && (
+                <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.5, mt: 0.75 }}>
+                  <Chip
+                    size="small"
+                    avatar={<Avatar src={personFaceUrl(draft.a)} />}
+                    label={nameOf(draft.a)}
+                    color="primary"
+                  />
+                  <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'center', mx: 0.5 }}>
+                    {preset.kind === 'custom' ? draft.label.trim() || 'custom' : preset.title.toLowerCase()} →
+                  </Typography>
+                  {draft.b.map((id) => (
+                    <Chip
+                      key={id}
+                      size="small"
+                      avatar={<Avatar src={personFaceUrl(id)} />}
+                      label={nameOf(id)}
+                      onDelete={() => setDraft((d) => ({ ...d, b: d.b.filter((x) => x !== id) }))}
+                    />
+                  ))}
+                </Stack>
+              )}
+              {renderPeopleGrid(
+                draft.b,
+                (b) =>
+                  setDraft((d) => ({
+                    ...d,
+                    // add: several people at once; edit: exactly one
+                    b: editingId === null ? toggleTarget(d.b, b) : [b]
+                  })),
+                draft.a,
+                editingId === null,
+                targetFilter
+              )}
             </Box>
+
+            {saveError && (
+              <Alert
+                severity={conflict ? 'warning' : 'error'}
+                action={
+                  conflict && editingId === null ? (
+                    <Button color="inherit" size="small" onClick={() => save(true)} disabled={saving}>
+                      Replace
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {saveError}
+              </Alert>
+            )}
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDialog(false)} disabled={saving}>
             Cancel
           </Button>
-          <Button
-            variant="contained"
-            onClick={addRelation}
-            disabled={!aId || !bId || aId === bId || saving}
-          >
-            {saving ? 'Saving…' : editingId !== null ? 'Save' : 'Add'}
-          </Button>
+          <Tooltip title={draftProblem ?? ''}>
+            <span>
+              <Button variant="contained" onClick={() => save(false)} disabled={!!draftProblem || saving}>
+                {saving
+                  ? 'Saving…'
+                  : editingId !== null
+                    ? 'Save'
+                    : draft.b.length > 1
+                      ? `Add ${draft.b.length}`
+                      : 'Add'}
+              </Button>
+            </span>
+          </Tooltip>
         </DialogActions>
       </Dialog>
 
-      {/* Auto-connect dialog */}
-      <Dialog open={autoOpen} onClose={() => setAutoOpen(false)} maxWidth="xs" fullWidth>
+      {/* Auto-connect: preview, then the user picks which pairs to save */}
+      <Dialog open={autoOpen} onClose={() => !autoBusy && closeAuto()} maxWidth="sm" fullWidth>
         <DialogTitle>Auto-connect people</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Links people who appear together in your photos. Photos can't tell the
-            relationship type, so new links are labeled “appears with” — rename the
-            important ones afterwards. Existing relations are kept.
+            Finds people who appear together in your photos. Photos can&apos;t tell the
+            relationship type, so confirmed pairs are saved as “appears with”; edit them
+            afterwards. Only the pairs you tick are saved.
           </Typography>
-          <TextField
-            select
-            label="Minimum shared photos"
-            value={minShared}
-            onChange={(e) => setMinShared(e.target.value)}
-            fullWidth
-            helperText="Higher = fewer, stronger links"
-          >
-            {['1', '2', '3', '5'].map((v) => (
-              <MenuItem key={v} value={v}>
-                {v}
-              </MenuItem>
-            ))}
-          </TextField>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <TextField
+              select
+              size="small"
+              label="Minimum shared photos"
+              value={minShared}
+              onChange={(e) => {
+                setMinShared(e.target.value)
+                setProposals(null)
+              }}
+              sx={{ minWidth: 200 }}
+            >
+              {['1', '2', '3', '5'].map((v) => (
+                <MenuItem key={v} value={v}>
+                  {v}
+                </MenuItem>
+              ))}
+            </TextField>
+            <Button onClick={previewAuto} disabled={autoBusy}>
+              {proposals ? 'Refresh' : 'Find pairs'}
+            </Button>
+          </Stack>
+          {proposals && (
+            <Box sx={{ mt: 2 }}>
+              {proposals.length === 0 ? (
+                <Typography variant="body2" color="text.secondary">
+                  No unconnected pairs at this threshold.
+                </Typography>
+              ) : (
+                <>
+                  <Stack direction="row" alignItems="center">
+                    <Checkbox
+                      size="small"
+                      checked={chosen.size === proposals.length}
+                      indeterminate={chosen.size > 0 && chosen.size < proposals.length}
+                      onChange={() =>
+                        setChosen(
+                          chosen.size === proposals.length
+                            ? new Set()
+                            : new Set(proposals.map(pairKey))
+                        )
+                      }
+                      inputProps={{ 'aria-label': 'Select all pairs' }}
+                    />
+                    <Typography variant="caption" color="text.secondary">
+                      {chosen.size} of {proposals.length} selected
+                    </Typography>
+                  </Stack>
+                  <Stack sx={{ maxHeight: 280, overflow: 'auto' }}>
+                    {proposals.map((p) => {
+                      const k = pairKey(p)
+                      return (
+                        <Stack key={k} direction="row" alignItems="center" spacing={1}>
+                          <Checkbox
+                            size="small"
+                            checked={chosen.has(k)}
+                            onChange={() =>
+                              setChosen((prev) => {
+                                const n = new Set(prev)
+                                if (n.has(k)) n.delete(k)
+                                else n.add(k)
+                                return n
+                              })
+                            }
+                            inputProps={{ 'aria-label': `Connect ${p.a_name ?? p.a} and ${p.b_name ?? p.b}` }}
+                          />
+                          <Avatar src={personFaceUrl(p.a)} sx={{ width: 24, height: 24 }} />
+                          <Typography variant="body2">{p.a_name ?? `Unnamed #${p.a}`}</Typography>
+                          <Typography variant="body2" color="text.secondary">
+                            +
+                          </Typography>
+                          <Avatar src={personFaceUrl(p.b)} sx={{ width: 24, height: 24 }} />
+                          <Typography variant="body2">{p.b_name ?? `Unnamed #${p.b}`}</Typography>
+                          <Box sx={{ flex: 1 }} />
+                          <Typography variant="caption" color="text.secondary">
+                            {p.shared} photos
+                          </Typography>
+                        </Stack>
+                      )
+                    })}
+                  </Stack>
+                </>
+              )}
+            </Box>
+          )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setAutoOpen(false)} disabled={autoBusy}>
+          <Button onClick={closeAuto} disabled={autoBusy}>
             Cancel
           </Button>
-          <Button variant="contained" onClick={runAutoConnect} disabled={autoBusy}>
-            {autoBusy ? 'Connecting…' : 'Connect'}
+          <Button variant="contained" onClick={confirmAuto} disabled={autoBusy || chosen.size === 0}>
+            {autoBusy ? 'Working…' : `Connect ${chosen.size || ''}`.trim()}
           </Button>
         </DialogActions>
       </Dialog>
-
-      <Snackbar
-        open={!!toast}
-        autoHideDuration={4000}
-        onClose={() => setToast(null)}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      >
-        {toast ? (
-          <Alert severity="success" onClose={() => setToast(null)}>
-            {toast}
-          </Alert>
-        ) : undefined}
-      </Snackbar>
     </Box>
   )
 }
