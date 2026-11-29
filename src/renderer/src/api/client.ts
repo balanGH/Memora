@@ -53,7 +53,7 @@ export function personFaceUrl(personId: number, mediaId?: number): string {
   return mediaId ? `${base}?media_id=${mediaId}` : base
 }
 /** Leaflet tile template routed through the local caching proxy.
- *  style: 'light' | 'dark' | 'voyager' (CARTO basemaps). */
+ *  All styles use OpenStreetMap tiles; dark mode is a CSS filter (PlacesPage). */
 export function tileUrlTemplate(style: 'light' | 'dark' | 'voyager'): string {
   return `${baseUrl}/api/tile/${style}/{z}/{x}/{y}`
 }

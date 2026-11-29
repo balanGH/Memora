@@ -75,7 +75,9 @@ export default function PlacesPage(): JSX.Element {
       tileUrlTemplate(mode === 'dark' ? 'dark' : 'light'),
       {
         maxZoom: 20,
-        attribution: '© OpenStreetMap contributors © CARTO',
+        maxNativeZoom: 19,
+        attribution:
+          '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
         errorTileUrl:
           'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="%23e8eaed"/></svg>'
       }
@@ -297,7 +299,26 @@ export default function PlacesPage(): JSX.Element {
       </Box>
 
       {/* Interactive map */}
-      <Box sx={{ flex: 1, minHeight: 0, position: 'relative', mx: 3, borderRadius: 3, overflow: 'hidden' }}>
+      <Box
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          position: 'relative',
+          mx: 3,
+          borderRadius: 3,
+          overflow: 'hidden',
+          // OSM has no keyless dark style: darken the base tiles only (markers,
+          // heatmap and photo cards live in other panes and keep their colours).
+          // Set here, not on the map element, whose classes Leaflet owns.
+          '& .leaflet-tile-pane': {
+            filter:
+              mode === 'dark'
+                ? 'invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.85) saturate(0.6)'
+                : 'none'
+          },
+          '& .leaflet-container': { bgcolor: mode === 'dark' ? '#1b1d22' : '#e8eaed' }
+        }}
+      >
         <Box ref={mapElRef} sx={{ position: 'absolute', inset: 0 }} />
 
         {/* Heatmap intensity legend */}

@@ -110,6 +110,12 @@ async def _lifespan(_app: FastAPI):
         threading.Thread(
             target=_watch_parent, args=(int(parent),), daemon=True, name="memora-parent"
         ).start()
+    # Drop "API KEY REQUIRED" images cached from the old tile provider.
+    threading.Thread(
+        target=lambda: (n := tiles.purge_placeholders()) and print(
+            f"[memora] removed {n} placeholder map tiles from cache"),
+        daemon=True, name="memora-tiles-purge",
+    ).start()
     # Probe the hardware off the request path (spawns OS queries) so the first
     # /api/system call is instant and the choice shows up in the log at boot.
     threading.Thread(
