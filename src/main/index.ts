@@ -75,11 +75,12 @@ function startBackend(port: number): void {
       MEMORA_HOST: '127.0.0.1',
       MEMORA_PORT: String(port),
       MEMORA_API_TOKEN: API_TOKEN,
-      // backend exits by itself if this app dies (its stdin pipe closes)
-      MEMORA_EXIT_ON_STDIN_EOF: '1',
+      // backend exits by itself if this app dies (it waits on our process).
+      // Not via a stdin pipe: a pipe read blocked DLL loading in the backend.
+      MEMORA_PARENT_PID: String(process.pid),
       PYTHONUNBUFFERED: '1'
     },
-    stdio: ['pipe', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true
   })
   backend.stdout?.on('data', (d) => log('[backend]', d.toString().trim()))
