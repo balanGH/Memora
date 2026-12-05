@@ -400,10 +400,18 @@ def _m3_relationship_kinds(conn: sqlite3.Connection) -> None:
     )
 
 
+def _m4_person_details(conn: sqlite3.Connection) -> None:
+    """Optional gender and birth year: kinship terms (sister vs brother,
+    akka vs thangai) are derived from them, never guessed."""
+    _ensure_column(conn, "people", "gender", "TEXT")
+    _ensure_column(conn, "people", "birth_year", "INTEGER")
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "baseline schema + stable media ids", _m1_baseline),
     (2, "integrity, provenance, missing files, AI versioning", _m2_integrity_and_versioning),
     (3, "relationship kinds + unique unordered pairs", _m3_relationship_kinds),
+    (4, "person gender + birth year", _m4_person_details),
 ]
 LATEST_VERSION = MIGRATIONS[-1][0]
 

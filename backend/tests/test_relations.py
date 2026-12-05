@@ -287,7 +287,7 @@ def test_v3_migration_backfills_kind_and_dedupes(tmp_path):
     legacy.close()
 
     result = db.init_db()
-    assert result["applied"] == [3] and result["backup"]
+    assert result["applied"] == [3, 4] and result["backup"]
     rows = {r["id"]: (r["kind"], r["label"]) for r in
             db.get_conn().execute("SELECT id, kind, label FROM relationships")}
     assert rows == {1: ("friend", "Friend"), 3: ("parent", "parent"), 4: ("custom", "appears with")}
