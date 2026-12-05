@@ -495,3 +495,82 @@ export function cleanupSuggestions(people: KinPerson[], edges: (KinEdge & { labe
 export function familyOf(focus: number, edges: KinEdge[]): Set<number> {
   return new Set(kinPaths(focus, edges).keys())
 }
+
+// ------------------------------------------------------- missing links ----
+
+export interface MissingParent {
+  parent: number
+  child: number
+  /** the person the guess comes from (the other parent, or a sibling) */
+  via: number
+  why: 'spouse-of-parent' | 'parent-of-sibling'
+}
+
+/**
+ * Parent links the family implies but that aren't saved, so the tree can draw
+ * them: a parent's spouse is usually the other parent, and siblings share
+ * parents. Only for children with fewer than two parents, never more.
+ */
+export function missingParentLinks(edges: KinEdge[]): MissingParent[] {
+  // Follow the chain through: a link suggested in one round (e.g. Grandma as
+  // Dad's mother) can imply more (Grandma as mother of Dad's siblings),
+  // so one "Add all" completes the family.
+  const all: MissingParent[] = []
+  let current = edges
+  for (let round = 0; round < 10; round++) {
+    const found = missingParentRound(current)
+    if (!found.length) break
+    all.push(...found)
+    current = [...current, ...found.map((m, i) => ({ id: -1 - all.length - i, a: m.parent, b: m.child, kind: 'parent' as const }))]
+  }
+  return all
+}
+
+function missingParentRound(edges: KinEdge[]): MissingParent[] {
+  const parentsOf = new Map<number, Set<number>>()
+  const addP = (p: number, c: number): void => {
+    if (!parentsOf.has(c)) parentsOf.set(c, new Set())
+    parentsOf.get(c)!.add(p)
+  }
+  const spouses = new Map<number, number[]>()
+  const siblings = new Map<number, number[]>()
+  const linked = new Set<string>()
+  const pair = (a: number, b: number): string => (a < b ? `${a}-${b}` : `${b}-${a}`)
+  for (const e of edges) {
+    linked.add(pair(e.a, e.b))
+    if (e.kind === 'parent') addP(e.a, e.b)
+    else if (e.kind === 'child') addP(e.b, e.a)
+    else if (e.kind === 'spouse' || e.kind === 'sibling') {
+      const m = e.kind === 'spouse' ? spouses : siblings
+      for (const [x, y] of [[e.a, e.b], [e.b, e.a]]) {
+        if (!m.has(x)) m.set(x, [])
+        m.get(x)!.push(y)
+      }
+    }
+  }
+  const out: MissingParent[] = []
+  const proposed = new Map<number, Set<number>>()
+  const propose = (parent: number, child: number, via: number, why: MissingParent['why']): void => {
+    const have = parentsOf.get(child) ?? new Set<number>()
+    const prop = proposed.get(child) ?? new Set<number>()
+    if (parent === child || have.has(parent) || prop.has(parent)) return
+    if (have.size + prop.size >= 2) return
+    // already linked some other way (e.g. "relative"): the tidy-up handles it
+    if (linked.has(pair(parent, child))) return
+    prop.add(parent)
+    proposed.set(child, prop)
+    out.push({ parent, child, via, why })
+  }
+  for (const [child, ps] of [...parentsOf.entries()].sort((a, b) => a[0] - b[0])) {
+    if (ps.size !== 1) continue
+    const [p] = [...ps]
+    const sp = spouses.get(p) ?? []
+    if (sp.length === 1) propose(sp[0], child, p, 'spouse-of-parent')
+  }
+  for (const [child, sibs] of [...siblings.entries()].sort((a, b) => a[0] - b[0])) {
+    for (const s of sibs) {
+      for (const p of [...(parentsOf.get(s) ?? [])].sort((a, b) => a - b)) propose(p, child, s, 'parent-of-sibling')
+    }
+  }
+  return out
+}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RelationKind } from '../api/types'
-import { cleanupSuggestions, guessGenders, kinshipFrom, reduceHops, type KinEdge, type KinPerson } from './kinship'
+import { cleanupSuggestions, guessGenders, kinshipFrom, missingParentLinks, reduceHops, type KinEdge, type KinPerson } from './kinship'
 
 let nextEdge = 1
 const e = (a: number, b: number, kind: RelationKind): KinEdge & { label: string } => ({
@@ -231,5 +231,32 @@ describe("grandparents and grandma's sister", () => {
   })
   it('the sister is younger sister through both parents', () => {
     expect(k.get(8)!.taLatin).toBe('Thangai')
+  })
+})
+
+describe('missingParentLinks', () => {
+  it("a father's wife is suggested as the mother", () => {
+    const s = missingParentLinks([e(4, 2, 'parent'), e(4, 5, 'spouse')])
+    expect(s).toEqual([{ parent: 5, child: 2, via: 4, why: 'spouse-of-parent' }])
+  })
+  it("a sibling's parents are suggested for a child with none", () => {
+    const s = missingParentLinks([e(2, 1, 'parent'), e(3, 1, 'parent'), e(1, 8, 'sibling')])
+    expect(s.map((x) => [x.parent, x.child, x.why])).toEqual([
+      [2, 8, 'parent-of-sibling'],
+      [3, 8, 'parent-of-sibling']
+    ])
+  })
+  it('follows the chain: a suggested mother is also suggested for the siblings', () => {
+    // Grandpa(4) parent of Dad(2); spouse Grandma(5); Dad's sibling Aunt(9)
+    const s = missingParentLinks([e(4, 2, 'parent'), e(4, 5, 'spouse'), e(2, 9, 'sibling')])
+    expect(s.map((x) => [x.parent, x.child])).toEqual([[5, 2], [4, 9], [5, 9]])
+  })
+  it('never proposes a third parent, a duplicate, or over an existing link', () => {
+    expect(missingParentLinks([e(2, 1, 'parent'), e(3, 1, 'parent'), e(2, 4, 'spouse')])).toEqual([])
+    expect(missingParentLinks([e(4, 2, 'parent'), e(4, 5, 'spouse'), e(5, 2, 'relative')])).toEqual([])
+    expect(missingParentLinks([e(4, 2, 'parent'), e(4, 5, 'spouse'), e(4, 6, 'spouse')])).toEqual([])
+    expect(missingParentLinks([e(2, 4, 'child'), e(4, 5, 'spouse')])).toEqual([
+      { parent: 5, child: 2, via: 4, why: 'spouse-of-parent' }
+    ])
   })
 })

@@ -44,6 +44,9 @@ interface Props {
   storageKey?: string
   /** dim people not linked to the selected person (hover always does) */
   dimUnselected?: boolean
+  /** 'ctrl': the wheel scrolls the page and Ctrl+wheel zooms (tree inside a
+   *  scrolling page); 'always': the wheel zooms */
+  wheelZoom?: 'always' | 'ctrl'
 }
 
 const { cardW: CW, cardH: CH, rowH: ROW } = DEFAULT_LAYOUT
@@ -97,7 +100,8 @@ export default function FamilyTree({
   subtitleOf,
   tagOf,
   storageKey = OFFSETS_KEY,
-  dimUnselected = true
+  dimUnselected = true,
+  wheelZoom = 'always'
 }: Props): JSX.Element {
   // Fit the window (header + toolbar take ~320px) unless a height is given.
   const [winH, setWinH] = useState(() => window.innerHeight)
@@ -204,10 +208,24 @@ export default function FamilyTree({
     })
   }
 
-  const onWheel = (e: React.WheelEvent<SVGSVGElement>): void => {
-    const rect = e.currentTarget.getBoundingClientRect()
-    zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - rect.left, e.clientY - rect.top)
-  }
+  // Native, non-passive listener: zooming must stop the page from scrolling
+  // (and Ctrl+wheel from zooming the whole window), which React's passive
+  // wheel handler can't do.
+  const zoomRef = useRef(zoomAt)
+  zoomRef.current = zoomAt
+  const svgRef = useRef<SVGSVGElement>(null)
+  useEffect(() => {
+    const el = svgRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent): void => {
+      if (wheelZoom === 'ctrl' && !e.ctrlKey) return // let the page scroll
+      e.preventDefault()
+      const rect = el.getBoundingClientRect()
+      zoomRef.current(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - rect.left, e.clientY - rect.top)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [wheelZoom])
   const onDown = (e: React.PointerEvent): void => {
     if (e.button !== 0) return // right-click opens the person menu
     drag.current = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty, moved: false }
@@ -273,12 +291,12 @@ export default function FamilyTree({
   return (
     <Box ref={wrapRef} sx={{ position: 'relative', width: '100%', height }}>
       <svg
+        ref={svgRef}
         width={width}
         height={height}
         role="img"
         aria-label="Family tree"
         style={{ display: 'block', touchAction: 'none', cursor: drag.current?.moved ? 'grabbing' : 'grab' }}
-        onWheel={onWheel}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}

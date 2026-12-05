@@ -40,6 +40,7 @@ import {
   GROUP_TITLE,
   guessGenders,
   KIN_KINDS,
+  missingParentLinks,
   kinshipFrom,
   type Kin,
   type KinEdge,
@@ -156,6 +157,27 @@ export default function FamilyPage(): JSX.Element {
     () => (focus === null ? new Map<number, Kin>() : kinshipFrom(focus, peopleList, kinEdges)),
     [focus, peopleList, kinEdges]
   )
+  // parent links the family implies (a parent's spouse, a sibling's parents)
+  const missing = useMemo(() => missingParentLinks(kinEdges), [kinEdges])
+  const [addingMissing, setAddingMissing] = useState(false)
+  const addMissing = async (list: typeof missing): Promise<void> => {
+    setAddingMissing(true)
+    let ok = 0
+    const failed: string[] = []
+    for (const m of list) {
+      try {
+        await api.addRelation({ person_a: m.parent, person_b: m.child, kind: 'parent' })
+        ok++
+      } catch (e) {
+        failed.push(`${nameOf(people.get(m.parent), m.parent)}: ${errorText(e)}`)
+      }
+    }
+    setAddingMissing(false)
+    notify(failed.length ? `${ok} added · ${failed.length} failed (${failed[0]})` : `${ok} parent link${ok === 1 ? '' : 's'} added`, {
+      severity: failed.length ? 'warning' : 'success'
+    })
+    load()
+  }
   const suggestions = useMemo(() => cleanupSuggestions(peopleList, edges.map((e) => ({
     id: e.id, a: e.person_a, b: e.person_b, kind: kindOf(e), label: e.label
   }))), [peopleList, edges])
@@ -301,7 +323,7 @@ export default function FamilyPage(): JSX.Element {
     .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''))
 
   return (
-    <Box sx={{ px: 3, pb: 4 }}>
+    <Box sx={{ height: '100%', overflow: 'auto', px: 3, pt: 2, pb: 4 }}>
       <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 2, flexWrap: 'wrap', rowGap: 1 }}>
         <FamilyRestroomIcon color="primary" />
         <Typography variant="h5" sx={{ fontWeight: 600, mr: 1 }}>
@@ -368,6 +390,44 @@ export default function FamilyPage(): JSX.Element {
         </Paper>
       )}
 
+      {missing.length > 0 && (
+        <Paper variant="outlined" sx={{ p: 1.5, mb: 2, borderRadius: 3 }} data-testid="missing-links">
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
+            <AutoFixHighIcon fontSize="small" color="primary" />
+            <Typography variant="subtitle2" sx={{ flex: 1 }}>
+              Complete the family? These parent links follow from what you’ve added
+            </Typography>
+            {missing.length > 1 && (
+              <Button size="small" variant="contained" disabled={addingMissing} onClick={() => addMissing(missing)}>
+                Add all ({missing.length})
+              </Button>
+            )}
+          </Stack>
+          <Stack spacing={0.75}>
+            {missing.map((m) => {
+              const pg = people.get(m.parent)?.gender ?? guessed.get(m.parent)
+              const role = pg === 'male' ? 'father' : pg === 'female' ? 'mother' : 'parent'
+              return (
+                <Stack key={`${m.parent}-${m.child}`} direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
+                  <Chip size="small" avatar={<Avatar src={personFaceUrl(m.parent)} />} label={nameOf(people.get(m.parent), m.parent)} />
+                  <Typography variant="body2">
+                    is {nameOf(people.get(m.child), m.child)}’s {role}?
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {m.why === 'spouse-of-parent'
+                      ? `spouse of ${nameOf(people.get(m.via), m.via)}, their parent`
+                      : `parent of ${nameOf(people.get(m.via), m.via)}, their sibling`}
+                  </Typography>
+                  <Button size="small" disabled={addingMissing} onClick={() => addMissing([m])}>
+                    Add
+                  </Button>
+                </Stack>
+              )
+            })}
+          </Stack>
+        </Paper>
+      )}
+
       <Box
         data-testid="family-graph"
         sx={{
@@ -420,6 +480,7 @@ export default function FamilyPage(): JSX.Element {
             tagOf={(id) => tagLine(kin.get(id))}
             storageKey={`memora.family.offsets.${focus}`}
             dimUnselected={false}
+            wheelZoom={full ? 'always' : 'ctrl'}
           />
         )}
         <Stack direction="row" spacing={1} sx={{ position: 'absolute', top: 10, right: 10 }}>
@@ -442,7 +503,8 @@ export default function FamilyPage(): JSX.Element {
             color="text.secondary"
             sx={{ position: 'absolute', top: 16, left: 14, bgcolor: 'background.paper', px: 1, py: 0.25, borderRadius: 1, boxShadow: 1 }}
           >
-            Relationships as seen by <b>{focusName}</b> · click a person to centre on them · double-click opens photos
+            Relationships as seen by <b>{focusName}</b> · click a person to centre on them · double-click opens photos ·{' '}
+            {full ? 'scroll' : 'Ctrl + scroll'} to zoom
           </Typography>
         )}
       </Box>
