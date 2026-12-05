@@ -8,6 +8,7 @@ import { heatLayer, type HeatPoint } from '../components/heatLayer'
 import { api, thumbUrl, tileUrlTemplate } from '../api/client'
 import type { MediaItem } from '../api/types'
 import { useColorMode } from '../context/ColorModeContext'
+import { useNotify } from '../context/FeedbackContext'
 
 const BASE_STYLE: L.CircleMarkerOptions = {
   radius: 6,
@@ -41,6 +42,7 @@ function dateLabel(taken: string | null): string {
 }
 
 export default function PlacesPage(): JSX.Element {
+  const notify = useNotify()
   const { mode } = useColorMode()
   const mapElRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -98,6 +100,7 @@ export default function PlacesPage(): JSX.Element {
     api
       .geoMedia(sort)
       .then((r) => setItems(r.items))
+      .catch((e) => notify(`Couldn't load places: ${String(e)}`, { severity: 'error' }))
       .finally(() => setLoaded(true))
   }, [sort])
 

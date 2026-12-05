@@ -15,6 +15,7 @@ import FavoriteIcon from '@mui/icons-material/Favorite'
 import { api, thumbUrl } from '../api/client'
 import type { DuplicateGroup } from '../api/types'
 import { useMediaActions } from '../hooks/useMediaActions'
+import { useNotify } from '../context/FeedbackContext'
 
 /** Last two path segments, e.g. "backup\IMG_1.jpg" — the part that differs. */
 function pathTail(p: string): string {
@@ -35,6 +36,7 @@ function fmtSize(bytes: number | null): string {
  * with Undo.
  */
 export default function DuplicatesPage(): JSX.Element {
+  const notify = useNotify()
   const [groups, setGroups] = useState<DuplicateGroup[] | null>(null)
   const [keep, setKeep] = useState<Record<string, number>>({})
 
@@ -43,8 +45,8 @@ export default function DuplicatesPage(): JSX.Element {
       setGroups(r.groups)
       // Backend orders each group favorite-first, then oldest: keep that one.
       setKeep(Object.fromEntries(r.groups.map((g) => [g.hash, g.items[0].id])))
-    })
-  }, [])
+    }).catch((e) => notify(`Couldn't load duplicates: ${String(e)}`, { severity: 'error' }))
+  }, [notify])
   useEffect(load, [load])
 
   const { setFlag } = useMediaActions(load)

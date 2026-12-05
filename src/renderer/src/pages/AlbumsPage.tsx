@@ -19,15 +19,20 @@ import AddIcon from '@mui/icons-material/Add'
 import CollectionsIcon from '@mui/icons-material/Collections'
 import { api, thumbUrl } from '../api/client'
 import type { Album } from '../api/types'
+import { useNotify } from '../context/FeedbackContext'
 
 export default function AlbumsPage(): JSX.Element {
+  const notify = useNotify()
   const [albums, setAlbums] = useState<Album[]>([])
   const [dialog, setDialog] = useState(false)
   const [name, setName] = useState('')
   const navigate = useNavigate()
 
   const load = (): void => {
-    api.albums().then((r) => setAlbums(r.albums))
+    api
+      .albums()
+      .then((r) => setAlbums(r.albums))
+      .catch((e) => notify(`Couldn't load albums: ${String(e)}`, { severity: 'error' }))
   }
   useEffect(load, [])
 

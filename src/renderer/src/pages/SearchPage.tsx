@@ -19,6 +19,7 @@ import SelectionBar from '../components/SelectionBar'
 import { api } from '../api/client'
 import { useMediaActions } from '../hooks/useMediaActions'
 import type { MediaItem, Person } from '../api/types'
+import { useNotify } from '../context/FeedbackContext'
 
 const SUGGESTIONS = ['dog', 'cat', 'beach', 'sunset', 'car', 'laptop', 'birthday', 'city']
 
@@ -31,6 +32,7 @@ function yearOf(m: MediaItem): number | null {
 }
 
 export default function SearchPage(): JSX.Element {
+  const notify = useNotify()
   const [params, setParams] = useSearchParams()
   const q = params.get('q') ?? ''
   const personId = Number(params.get('person')) || undefined
@@ -55,10 +57,12 @@ export default function SearchPage(): JSX.Element {
     try {
       const r = await api.search(q, personId)
       setItems(r.items)
+    } catch (e) {
+      notify(`Search failed: ${String(e)}`, { severity: 'error' })
     } finally {
       setLoading(false)
     }
-  }, [q, personId])
+  }, [q, personId, notify])
 
   useEffect(() => {
     setSelected(new Set())
