@@ -100,7 +100,10 @@ export default function SettingsPage(): JSX.Element {
   const fmtMB = (bytes: number): string => `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
   const loadFolders = useCallback(() => {
-    api.folders().then((r) => setFolders(r.folders))
+    api
+      .folders()
+      .then((r) => setFolders(r.folders))
+      .catch((e) => notify(`Couldn't load folders: ${String(e)}`, { severity: 'error' }))
   }, [])
   useEffect(loadFolders, [loadFolders])
 

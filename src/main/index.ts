@@ -10,6 +10,38 @@ let mainWindow: BrowserWindow | null = null
 let backendPort = 0
 let quitting = false
 
+/** What the window needs to know when the backend isn't running. */
+interface BackendStatus {
+  running: boolean
+  /** short, plain-language reason when it stopped unexpectedly */
+  error: string | null
+  /** last lines of backend output, for the details panel */
+  detail: string
+}
+let backendStatus: BackendStatus = { running: false, error: null, detail: '' }
+const recentOutput: string[] = []
+
+function rememberOutput(chunk: string): void {
+  for (const line of chunk.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    recentOutput.push(line)
+    if (recentOutput.length > 40) recentOutput.shift()
+  }
+}
+
+/** The most telling line of a crash: the exception message, if any. */
+function crashReason(): string {
+  const lines = [...recentOutput].reverse()
+  const exc = lines.find((l) => /^\w*(Error|Exception):\s/.test(l.trim()))
+  if (exc) return exc.trim().replace(/^\w*(Error|Exception):\s*/, '')
+  return lines.find((l) => /error/i.test(l))?.trim() ?? 'The backend stopped unexpectedly.'
+}
+
+function setBackendStatus(next: BackendStatus): void {
+  backendStatus = next
+  mainWindow?.webContents.send('backend:status', backendStatus)
+}
+
 const isDev = !app.isPackaged
 const TOKEN_HEADER = 'X-Memora-Token'
 
@@ -83,11 +115,28 @@ function startBackend(port: number): void {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true
   })
-  backend.stdout?.on('data', (d) => log('[backend]', d.toString().trim()))
-  backend.stderr?.on('data', (d) => log('[backend]', d.toString().trim()))
+  recentOutput.length = 0
+  setBackendStatus({ running: true, error: null, detail: '' })
+  backend.stdout?.on('data', (d) => {
+    rememberOutput(d.toString())
+    log('[backend]', d.toString().trim())
+  })
+  backend.stderr?.on('data', (d) => {
+    rememberOutput(d.toString())
+    log('[backend]', d.toString().trim())
+  })
   backend.on('exit', (code) => {
     log('[memora] backend exited', code)
     backend = null
+    // Tell the window, so it explains the problem instead of sitting empty
+    // with failed requests (e.g. a library upgraded by a newer Memora).
+    if (!quitting) {
+      setBackendStatus({
+        running: false,
+        error: code === 0 ? 'The backend stopped.' : crashReason(),
+        detail: recentOutput.slice(-25).join('\n')
+      })
+    }
   })
 }
 
@@ -178,6 +227,11 @@ function createWindow(): void {
 // ---- IPC ------------------------------------------------------------------
 
 ipcMain.handle('backend:port', () => backendPort)
+ipcMain.handle('backend:status', () => backendStatus)
+ipcMain.handle('backend:restart', () => {
+  if (!backend) startBackend(backendPort)
+  return backendStatus
+})
 
 ipcMain.handle('dialog:pickFolder', async () => {
   const result = await dialog.showOpenDialog(mainWindow!, {

@@ -19,8 +19,10 @@ import BadgeIcon from '@mui/icons-material/Badge'
 import NamePeopleDialog from '../components/NamePeopleDialog'
 import { api, personFaceUrl, thumbUrl } from '../api/client'
 import type { Person } from '../api/types'
+import { useNotify } from '../context/FeedbackContext'
 
 export default function PeoplePage(): JSX.Element {
+  const notify = useNotify()
   const [people, setPeople] = useState<Person[]>([])
   const [hidden, setHidden] = useState<Person[]>([])
   const [showHidden, setShowHidden] = useState(false)
@@ -39,6 +41,7 @@ export default function PeoplePage(): JSX.Element {
         setPeople(r.people.filter((p) => !p.is_hidden))
         setHidden(r.people.filter((p) => p.is_hidden))
       })
+      .catch((e) => notify(`Couldn't load people: ${String(e)}`, { severity: 'error' }))
       .finally(() => setLoaded(true))
   }
   useEffect(load, [])

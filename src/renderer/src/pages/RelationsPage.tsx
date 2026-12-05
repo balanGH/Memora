@@ -38,6 +38,7 @@ import type {
   RelationGraph,
   RelationSuggestion
 } from '../api/types'
+import { useNotify } from '../context/FeedbackContext'
 
 // Preset relationship types → label, direction, and edge color.
 interface Preset {
@@ -79,6 +80,7 @@ const LEGEND = [
 ]
 
 export default function RelationsPage(): JSX.Element {
+  const notify = useNotify()
   const navigate = useNavigate()
   const [graph, setGraph] = useState<RelationGraph>({ nodes: [], edges: [] })
   const [people, setPeople] = useState<Person[]>([])
@@ -113,7 +115,9 @@ export default function RelationsPage(): JSX.Element {
       api.relationSuggestions().then((r) => setSuggestions(r.suggestions)),
       api.familySuggestions().then((r) => setFamily(r.suggestions)),
       api.people(true).then((r) => setPeople(r.people))
-    ]).finally(() => setLoaded(true))
+    ])
+      .catch((e) => notify(`Couldn't load relationships: ${String(e)}`, { severity: 'error' }))
+      .finally(() => setLoaded(true))
   }, [])
 
   const acceptParent = async (parent: number, child: number): Promise<void> => {

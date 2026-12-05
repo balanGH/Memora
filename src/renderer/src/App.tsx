@@ -18,6 +18,7 @@ import ProcessingPage from './pages/ProcessingPage'
 import DuplicatesPage from './pages/DuplicatesPage'
 import { FeedbackProvider } from './context/FeedbackContext'
 import ShortcutsDialog from './components/ShortcutsDialog'
+import BackendGate from './components/BackendGate'
 
 const THEME_KEY = 'memora.theme'
 
@@ -53,6 +54,7 @@ export default function App(): JSX.Element {
       <ThemeProvider theme={theme}>
         <CssBaseline />
         <FeedbackProvider>
+        <BackendGate>
         <a className="memora-skip-link" href="#memora-main" onClick={(e) => {
           e.preventDefault()
           document.getElementById('memora-main')?.focus()
@@ -91,6 +93,7 @@ export default function App(): JSX.Element {
             </Box>
           </Box>
         </Box>
+        </BackendGate>
         </FeedbackProvider>
       </ThemeProvider>
     </ColorModeContext.Provider>
