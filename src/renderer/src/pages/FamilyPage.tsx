@@ -32,7 +32,7 @@ import DeleteIcon from '@mui/icons-material/Delete'
 import EditIcon from '@mui/icons-material/Edit'
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh'
 import { api, personFaceUrl } from '../api/client'
-import type { Person, RelationEdge, RelationKind } from '../api/types'
+import type { Person, PersonEstimates, RelationEdge, RelationKind } from '../api/types'
 import FamilyTree from '../components/FamilyTree'
 import type { FEdge } from '../relations/familyLayout'
 import {
@@ -730,6 +730,14 @@ function PersonEditor({
   const notify = useNotify()
   const p = people.get(personId)
   const [gender, setGender] = useState<string>(p?.gender ?? '')
+  const [est, setEst] = useState<PersonEstimates | null>(null)
+  useEffect(() => {
+    let live = true
+    api.personEstimates(personId).then((r) => live && setEst(r)).catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [personId])
   const [year, setYear] = useState<string>(p?.birth_year ? String(p.birth_year) : '')
   const [addKind, setAddKind] = useState('parent')
   const [targets, setTargets] = useState<PersonInfo[]>([])
@@ -813,6 +821,32 @@ function PersonEditor({
             Save details
           </Button>
         </Stack>
+        {est && est.faces > 0 && (
+          <Alert severity="info" icon={false} data-testid="face-estimates" sx={{ mb: 1, py: 0.25, borderRadius: 2 }}>
+            <Typography variant="caption" component="div" sx={{ fontWeight: 600 }}>
+              From {est.faces} photo{est.faces === 1 ? '' : 's'} (the face model’s guesses — check before using)
+            </Typography>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap' }}>
+              <Typography variant="caption">
+                {est.gender.suggestion
+                  ? `Looks ${est.gender.suggestion} (${Math.max(est.gender.male, est.gender.female)} of ${est.gender.male + est.gender.female} photos)`
+                  : `Gender unclear (${est.gender.male} male, ${est.gender.female} female — need 3+ photos that agree)`}
+              </Typography>
+              {est.gender.suggestion && gender !== est.gender.suggestion && (
+                <Button size="small" onClick={() => setGender(est.gender.suggestion!)}>
+                  Use
+                </Button>
+              )}
+            </Stack>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap' }}>
+              <Typography variant="caption">
+                {est.birth_year
+                  ? `Age guess: born around ${est.birth_year.estimate} (from ${est.birth_year.photos} dated photo${est.birth_year.photos === 1 ? '' : 's'}). Often 10–20 years off — type the real year if you know it.`
+                  : 'No dated photos to guess an age from'}
+              </Typography>
+            </Stack>
+          </Alert>
+        )}
 
         <Divider sx={{ my: 1.5 }} />
         <Typography variant="overline" color="text.secondary">

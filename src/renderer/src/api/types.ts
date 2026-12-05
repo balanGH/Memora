@@ -129,6 +129,12 @@ export interface RelationNode {
   gender?: 'male' | 'female' | null
   birth_year?: number | null
 }
+/** Hints from the face model's per-photo guesses (never saved by themselves). */
+export interface PersonEstimates {
+  faces: number
+  gender: { male: number; female: number; suggestion: 'male' | 'female' | null; share: number }
+  birth_year: { estimate: number; plus_minus: number; photos: number } | null
+}
 export type RelationKind =
   | 'parent'
   | 'child'
