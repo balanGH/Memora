@@ -14,6 +14,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import PhotoViewer from '../components/PhotoViewer'
 import { heatLayer, type HeatPoint } from '../components/heatLayer'
+import { clusterPoints, countLabel } from '../components/photoClusters'
 import {
   TILE_W,
   centredIndex,
@@ -51,6 +52,29 @@ const INVISIBLE_STYLE: L.CircleMarkerOptions = {
   fillOpacity: 0
 }
 const STRIP_H = 132
+// photos closer than this (screen px) share one bubble; more than the 52px
+// bubble so neighbours never overlap
+const BUBBLE_RADIUS = 60
+const VIEW_KEY = 'memora.places.view'
+type ViewMode = 'photos' | 'heat' | 'pins'
+function readView(): ViewMode {
+  const v = localStorage.getItem(VIEW_KEY)
+  return v === 'heat' || v === 'pins' ? v : 'photos'
+}
+interface Bubble {
+  marker: L.Marker
+  cover: number
+  members: number[]
+}
+function bubbleHtml(coverId: number, n: number, active: boolean): string {
+  return `<div class="memora-bubble${active ? ' active' : ''}"><img src="${thumbUrl(coverId)}" alt="" draggable="false" />${
+    n > 1 ? `<span class="memora-bubble-count">${countLabel(n)}</span>` : ''
+  }</div>`
+}
+function bubbleIcon(coverId: number, n: number, active: boolean): L.DivIcon {
+  // own class instead of leaflet-div-icon (which adds a white box)
+  return L.divIcon({ className: 'memora-bubble-wrap', html: bubbleHtml(coverId, n, active), iconSize: [52, 52], iconAnchor: [26, 26] })
+}
 
 function dateLabel(taken: string | null): string {
   if (!taken) return ''
@@ -67,6 +91,7 @@ export default function PlacesPage(): JSX.Element {
   const markersRef = useRef<L.CircleMarker[]>([])
   const heatRef = useRef<L.Layer | null>(null)
   const activeMarkerRef = useRef<L.CircleMarker | null>(null)
+  const bubblesRef = useRef<Bubble[]>([])
   const stripRef = useRef<HTMLDivElement>(null)
   const scrollRaf = useRef<number | null>(null)
   // true while the strip is being scrolled by code (not the user)
@@ -80,7 +105,8 @@ export default function PlacesPage(): JSX.Element {
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [sort, setSort] = useState<'newest' | 'oldest'>('newest')
-  const [viewMode, setViewMode] = useState<'heat' | 'pins'>('heat')
+  const [viewMode, setViewMode] = useState<ViewMode>(readView)
+  useEffect(() => localStorage.setItem(VIEW_KEY, viewMode), [viewMode])
   const [strip, setStrip] = useState({ left: 0, width: 1000 })
   activeRef.current = active
 
@@ -150,6 +176,17 @@ export default function PlacesPage(): JSX.Element {
     return () => window.removeEventListener(LIBRARY_CHANGED, onChange)
   }, [load])
 
+  const highlightBubble = useCallback(() => {
+    const a = activeRef.current
+    for (const b of bubblesRef.current) {
+      const on = a >= 0 && b.members.includes(a)
+      const id = items[on ? a : b.cover]?.id
+      if (id === undefined) continue
+      b.marker.setIcon(bubbleIcon(id, b.members.length, on))
+      b.marker.setZIndexOffset(on ? 1000 : 0)
+    }
+  }, [items])
+
   // --- selection drives both map and strip ---------------------------------
   const selectItem = useCallback(
     (i: number, opts: { fromScroll?: boolean } = {}) => {
@@ -164,6 +201,11 @@ export default function PlacesPage(): JSX.Element {
           prev?.setStyle(BASE_STYLE)
           markersRef.current[i]?.setStyle(ACTIVE_STYLE).bringToFront()
         }
+        if (viewMode === 'photos') {
+          // the bubble itself shows the photo; no separate preview
+          activeRef.current = i
+          highlightBubble()
+        } else {
         // A marker at the active spot carries the photo preview tooltip. In heat
         // mode it's also the visible highlight; in pins mode it's invisible and
         // just holds the preview above the red dot.
@@ -188,6 +230,7 @@ export default function PlacesPage(): JSX.Element {
         }
         activeMarkerRef.current.openTooltip()
         activeMarkerRef.current.bringToFront()
+        }
       }
       // scroll the strip to this item (unless the scroll itself triggered us)
       const el = stripRef.current
@@ -201,7 +244,7 @@ export default function PlacesPage(): JSX.Element {
         }
       }
     },
-    [items, viewMode]
+    [items, viewMode, highlightBubble]
   )
 
   // --- overlays (heatmap / pins) --------------------------------------------------
@@ -221,7 +264,47 @@ export default function PlacesPage(): JSX.Element {
     }
     if (items.length === 0) return
 
-    if (viewMode === 'heat') {
+    let cleanup: (() => void) | undefined
+    if (viewMode === 'photos') {
+      const group = L.layerGroup().addTo(map)
+      const draw = (): void => {
+        group.clearLayers()
+        const z = map.getZoom()
+        const pts = items.map((it, i) => {
+          const p = map.project([it.gps_lat!, it.gps_lon!], z)
+          return { x: p.x, y: p.y, i }
+        })
+        bubblesRef.current = clusterPoints(pts, BUBBLE_RADIUS).map((c) => {
+          const n = c.members.length
+          const marker = L.marker(map.unproject([c.x, c.y], z), {
+            icon: bubbleIcon(items[c.cover].id, n, false),
+            title: n === 1 ? `${items[c.cover].filename} ${dateLabel(items[c.cover].taken_at)}` : `${n} photos`,
+            riseOnHover: true
+          }).addTo(group)
+          marker.on('click', () => {
+            const bounds = L.latLngBounds(c.members.map((i) => [items[i].gps_lat!, items[i].gps_lon!] as L.LatLngTuple))
+            const zoomTo = map.getBoundsZoom(bounds.pad(0.4))
+            // a group spread over the map: zoom in until it splits up;
+            // one spot (or already at max zoom): pick its photo
+            if (n > 1 && zoomTo > z && z < map.getMaxZoom()) map.flyToBounds(bounds.pad(0.4), { duration: 0.6, maxZoom: 18 })
+            else selectItem(c.members.includes(activeRef.current) ? activeRef.current : c.cover)
+          })
+          marker.on('dblclick', (e) => {
+            L.DomEvent.stop(e)
+            setViewerIndex(c.members.includes(activeRef.current) ? activeRef.current : c.cover)
+          })
+          return { marker, cover: c.cover, members: c.members }
+        })
+        highlightBubble()
+      }
+      draw()
+      map.on('zoomend', draw)
+      cleanup = () => {
+        map.off('zoomend', draw)
+        group.remove()
+        bubblesRef.current = []
+      }
+    } else if (viewMode === 'heat') {
       const points: HeatPoint[] = items.map((it) => ({
         lat: it.gps_lat!,
         lng: it.gps_lon!,
@@ -250,6 +333,7 @@ export default function PlacesPage(): JSX.Element {
       L.latLngBounds(items.map((it) => [it.gps_lat!, it.gps_lon!] as L.LatLngTuple)).pad(0.2),
       { maxZoom: 12 }
     )
+    return cleanup
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, viewMode])
 
@@ -353,6 +437,7 @@ export default function PlacesPage(): JSX.Element {
             onChange={(_, v) => v && setViewMode(v)}
             aria-label="Map style"
           >
+            <ToggleButton value="photos">Photos</ToggleButton>
             <ToggleButton value="heat">Heatmap</ToggleButton>
             <ToggleButton value="pins">Pins</ToggleButton>
           </ToggleButtonGroup>
@@ -368,7 +453,9 @@ export default function PlacesPage(): JSX.Element {
           </ToggleButtonGroup>
         </Stack>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-          {viewMode === 'heat'
+          {viewMode === 'photos'
+            ? 'Nearby photos are grouped; click a group to zoom in, or a photo to select it. Double-click opens the photo.'
+            : viewMode === 'heat'
             ? 'Warmer areas hold more photos. Click the heatmap or scroll the timeline to fly to a photo; double-click to open it.'
             : 'Scroll the timeline to fly the map to where each photo was taken. Click a pin to jump the timeline; double-click a pin or photo to open it.'}
         </Typography>
