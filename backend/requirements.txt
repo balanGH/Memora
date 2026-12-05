@@ -3,7 +3,10 @@
 # version — pinning older releases forces slow, failure-prone source builds on
 # newer interpreters (e.g. Python 3.13/3.14).
 fastapi>=0.115
-uvicorn[standard]>=0.30
+# Plain uvicorn: the [standard] extras (PyYAML, watchfiles, websockets,
+# httptools) are unused here (no reload, no websockets) and are the first
+# thing to lack wheels on brand-new Pythons.
+uvicorn>=0.30
 Pillow>=11,<13
 python-multipart>=0.0.12
 
