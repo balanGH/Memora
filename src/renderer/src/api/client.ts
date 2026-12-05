@@ -12,6 +12,7 @@ import type {
   RelationEdge,
   RelationGraph,
   RelationInput,
+  PersonEstimates,
   RelationSuggestion,
   ScanState,
   SortKey,
@@ -270,6 +271,8 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(input)
     }),
+  /** Gender / birth-year hints from the face model (read-only). */
+  personEstimates: (personId: number) => req<PersonEstimates>(`/api/people/${personId}/estimates`),
   /** Gender / birth year; only the fields given change (null clears). */
   setPersonDetails: (
     personId: number,
