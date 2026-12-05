@@ -24,6 +24,7 @@ import {
   Avatar,
   Alert,
   Checkbox,
+  Paper,
   FormControlLabel,
   Switch,
   InputAdornment,
@@ -77,6 +78,39 @@ const LEGEND = [
   })),
   { c: '#8ab4f8', t: 'Other' }
 ]
+
+// Relationship list groups, in display order.
+const FAMILY_KINDS = ['parent', 'child', 'spouse', 'sibling', 'relative']
+const isAutoLink = (e: RelationEdge): boolean =>
+  edgeKind(e) === 'custom' && (e.label || '').trim().toLowerCase() === 'appears with'
+const RELATION_GROUPS: { key: string; title: string; hint: string; match: (e: RelationEdge) => boolean }[] = [
+  { key: 'family', title: 'Family', hint: 'parents, children, spouses, siblings, relatives', match: (e) => FAMILY_KINDS.includes(edgeKind(e)) },
+  { key: 'social', title: 'Friends & colleagues', hint: 'friends and people you work with', match: (e) => ['friend', 'colleague'].includes(edgeKind(e)) },
+  { key: 'other', title: 'Other', hint: 'custom relationships', match: (e) => edgeKind(e) === 'custom' && !isAutoLink(e) },
+  { key: 'auto', title: 'Photographed together', hint: 'from auto-connect: set the real relationship', match: isAutoLink }
+]
+
+/** Two people with their photos: "[photo] Arjun → [photo] Kavya". */
+function PairLabel(props: {
+  a: number
+  aName: string | null
+  b: number
+  bName: string | null
+  sep: string
+}): JSX.Element {
+  const name = (id: number, n: string | null): string => n ?? `Unnamed #${id}`
+  return (
+    <Stack direction="row" alignItems="center" spacing={0.75} component="span">
+      <Avatar src={personFaceUrl(props.a)} sx={{ width: 24, height: 24 }} />
+      <span>{name(props.a, props.aName)}</span>
+      <Typography component="span" color="text.secondary" sx={{ px: 0.25 }}>
+        {props.sep}
+      </Typography>
+      <Avatar src={personFaceUrl(props.b)} sx={{ width: 24, height: 24 }} />
+      <span>{name(props.b, props.bName)}</span>
+    </Stack>
+  )
+}
 
 const EMPTY_DRAFT: Draft = { a: null, b: [], kind: 'friend', label: '', directed: false }
 
@@ -545,17 +579,19 @@ export default function RelationsPage(): JSX.Element {
           </Stack>
           <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
             {family.map((f) => (
-              <Chip
+              <Tooltip
                 key={`${f.parent}-${f.child}`}
-                onClick={() => openDialog({ a: f.parent, b: [f.child], kind: 'parent' })}
-                avatar={<Avatar src={personFaceUrl(f.parent)} />}
-                label={`${f.parent_name ?? 'Unnamed'} (${f.parent_age}) → ${
-                  f.child_name ?? 'Unnamed'
-                } (${f.child_age})`}
-                variant="outlined"
-                color="primary"
-                icon={<AddIcon />}
-              />
+                title={`Estimated ages ${f.parent_age} and ${f.child_age} · ${f.shared} photo${f.shared === 1 ? '' : 's'} together`}
+              >
+                <Chip
+                  onClick={() => openDialog({ a: f.parent, b: [f.child], kind: 'parent' })}
+                  label={<PairLabel a={f.parent} aName={f.parent_name} b={f.child} bName={f.child_name} sep="→" />}
+                  variant="outlined"
+                  color="primary"
+                  icon={<AddIcon />}
+                  sx={{ height: 36 }}
+                />
+              </Tooltip>
             ))}
           </Stack>
           <Typography variant="caption" color="text.secondary">
@@ -574,13 +610,15 @@ export default function RelationsPage(): JSX.Element {
           </Stack>
           <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
             {suggestions.map((s) => (
-              <Chip
-                key={`${s.a}-${s.b}`}
-                onClick={() => openDialog({ a: s.a, b: [s.b] })}
-                label={`${s.a_name ?? 'Unnamed'} + ${s.b_name ?? 'Unnamed'} · ${s.shared}`}
-                variant="outlined"
-                icon={<AddIcon />}
-              />
+              <Tooltip key={`${s.a}-${s.b}`} title={`${s.shared} photo${s.shared === 1 ? '' : 's'} together`}>
+                <Chip
+                  onClick={() => openDialog({ a: s.a, b: [s.b] })}
+                  label={<PairLabel a={s.a} aName={s.a_name} b={s.b} bName={s.b_name} sep="+" />}
+                  variant="outlined"
+                  icon={<AddIcon />}
+                  sx={{ height: 36 }}
+                />
+              </Tooltip>
             ))}
           </Stack>
         </Box>
@@ -840,45 +878,101 @@ export default function RelationsPage(): JSX.Element {
               Select all shown
             </Typography>
           </Stack>
-          <Stack divider={<Divider flexItem />}>
-            {view.edges.map((e) => (
-              <Stack
-                key={e.id}
-                direction="row"
-                alignItems="center"
-                spacing={1}
-                sx={{
-                  py: 0.5,
-                  bgcolor: (t) => (selEdges.has(e.id) ? t.palette.action.selected : 'transparent')
-                }}
-              >
-                <Checkbox
-                  size="small"
-                  checked={selEdges.has(e.id)}
-                  onChange={() => toggleEdgeSel(e.id)}
-                  inputProps={{ 'aria-label': `Select ${nameOf(e.person_a)} – ${nameOf(e.person_b)}` }}
-                />
-                <Typography sx={{ fontWeight: 500 }}>{nameOf(e.person_a)}</Typography>
-                <Chip
-                  size="small"
-                  label={`${edgeKind(e) === 'parent' ? 'parent of' : edgeKind(e) === 'child' ? 'child of' : edgeLabel(e)}${e.directed ? ' →' : ''}`}
-                  sx={{ bgcolor: edgeColor(e), color: '#111' }}
-                />
-                <Typography sx={{ fontWeight: 500 }}>{nameOf(e.person_b)}</Typography>
-                <Box sx={{ flex: 1 }} />
-                <Tooltip title="Edit this relation">
-                  <IconButton size="small" aria-label="Edit relation" onClick={() => openEdit(e)}>
-                    <EditIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-                <Tooltip title="Delete this relation">
-                  <IconButton size="small" aria-label="Delete relation" onClick={() => removeRelation(e.id)}>
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
-                </Tooltip>
-              </Stack>
-            ))}
-          </Stack>
+          {RELATION_GROUPS.map((g) => {
+            const list = view.edges.filter((e) => g.match(e))
+            if (list.length === 0) return null
+            return (
+              <Box key={g.key} sx={{ mt: 2 }}>
+                <Stack direction="row" alignItems="baseline" spacing={1} sx={{ mb: 1 }}>
+                  <Typography variant="subtitle2">{g.title}</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {list.length} · {g.hint}
+                  </Typography>
+                </Stack>
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+                    gap: 1
+                  }}
+                >
+                  {list.map((e) => {
+                    const { phrase } = relationPhrase(e, e.person_a)
+                    const on = selEdges.has(e.id)
+                    const person = (id: number): JSX.Element => (
+                      <Stack
+                        direction="row"
+                        alignItems="center"
+                        spacing={1}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setSelectedId(id)}
+                        onKeyDown={(ev) => {
+                          if (ev.key === 'Enter') setSelectedId(id)
+                        }}
+                        aria-label={`Highlight ${nameOf(id)} in the graph`}
+                        sx={{ minWidth: 0, flex: 1, cursor: 'pointer', borderRadius: 2, '&:hover .name': { textDecoration: 'underline' } }}
+                      >
+                        <Avatar src={personFaceUrl(id)} sx={{ width: 36, height: 36 }} />
+                        <Typography className="name" variant="body2" noWrap sx={{ fontWeight: 500 }}>
+                          {nameOf(id)}
+                        </Typography>
+                      </Stack>
+                    )
+                    return (
+                      <Paper
+                        key={e.id}
+                        variant="outlined"
+                        sx={{
+                          p: 1,
+                          pl: 0.5,
+                          borderRadius: 3,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 0.5,
+                          borderColor: on ? 'primary.main' : 'divider',
+                          bgcolor: on ? 'action.selected' : 'background.paper',
+                          '&:hover .actions': { opacity: 1 }
+                        }}
+                      >
+                        <Checkbox
+                          size="small"
+                          checked={on}
+                          onChange={() => toggleEdgeSel(e.id)}
+                          inputProps={{ 'aria-label': `Select ${nameOf(e.person_a)} – ${nameOf(e.person_b)}` }}
+                        />
+                        {person(e.person_a)}
+                        <Chip
+                          size="small"
+                          label={phrase}
+                          sx={{ bgcolor: edgeColor(e), color: '#111', fontWeight: 600, flexShrink: 0, mx: 0.5 }}
+                        />
+                        {person(e.person_b)}
+                        <Stack direction="row" className="actions" sx={{ opacity: { xs: 1, md: 0.55 }, transition: 'opacity .15s', flexShrink: 0 }}>
+                          {g.key === 'auto' ? (
+                            <Button size="small" onClick={() => openEdit(e)} sx={{ minWidth: 0, px: 1 }}>
+                              Set type
+                            </Button>
+                          ) : (
+                            <Tooltip title="Edit this relation">
+                              <IconButton size="small" aria-label="Edit relation" onClick={() => openEdit(e)}>
+                                <EditIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          )}
+                          <Tooltip title="Delete this relation">
+                            <IconButton size="small" aria-label="Delete relation" onClick={() => removeRelation(e.id)}>
+                              <DeleteIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        </Stack>
+                      </Paper>
+                    )
+                  })}
+                </Box>
+              </Box>
+            )
+          })}
         </>
       )}
 
