@@ -48,3 +48,24 @@ def test_related_people_without_faces_are_not_pruned():
     left = {r[0] for r in conn.execute("SELECT id FROM people")}
     assert {a, b} <= left and lonely not in left
     assert conn.execute("SELECT COUNT(*) FROM relationships").fetchone()[0] == 1
+
+
+def test_library_from_this_build_is_readable_by_v2_builds():
+    assert db.min_reader_version(db.get_conn()) == 2
+
+
+def test_links_saved_by_an_older_build_get_their_kind_back():
+    """Main (v2 code) saves links without a kind; they become typed again."""
+    conn = db.get_conn()
+    a = conn.execute("INSERT INTO people(name) VALUES ('Dad')").lastrowid
+    b = conn.execute("INSERT INTO people(name) VALUES ('Me')").lastrowid
+    c = conn.execute("INSERT INTO people(name) VALUES ('Friend')").lastrowid
+    d = conn.execute("INSERT INTO people(name) VALUES ('Other')").lastrowid
+    # exactly what the v2 code writes: no kind column given
+    conn.execute("INSERT INTO relationships(person_a, person_b, label, directed) VALUES (?, ?, 'parent', 1)", (a, b))
+    conn.execute("INSERT INTO relationships(person_a, person_b, label, directed) VALUES (?, ?, 'Friend', 0)", (b, c))
+    conn.execute("INSERT INTO relationships(person_a, person_b, label, directed) VALUES (?, ?, 'appears with', 0)", (b, d))
+    conn.commit()
+    db.migrate(conn)
+    kinds = dict(conn.execute("SELECT person_b, kind FROM relationships").fetchall())
+    assert kinds == {b: "parent", c: "friend", d: "custom"}
