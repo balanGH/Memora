@@ -352,10 +352,14 @@ def _m2_integrity_and_versioning(conn: sqlite3.Connection) -> None:
     )
 
 
-# Delete people that have no faces left.
+# Delete people that have no faces left, EXCEPT people the user connected in
+# the relationship graph: dropping them would cascade-delete those
+# relationships silently (e.g. after emptying the trash).
 PRUNE_EMPTY_PEOPLE_SQL = (
     "DELETE FROM people WHERE id NOT IN "
-    "(SELECT DISTINCT person_id FROM faces WHERE person_id IS NOT NULL)"
+    "(SELECT DISTINCT person_id FROM faces WHERE person_id IS NOT NULL) "
+    "AND id NOT IN (SELECT person_a FROM relationships) "
+    "AND id NOT IN (SELECT person_b FROM relationships)"
 )
 
 
@@ -364,6 +368,43 @@ MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (2, "integrity, provenance, missing files, AI versioning", _m2_integrity_and_versioning),
 ]
 LATEST_VERSION = MIGRATIONS[-1][0]
+
+# Oldest Memora schema that can still safely use a library at a given version
+# (only additive changes since then). A newer build records it in the library
+# so older builds — other branches, an older release — can open it instead of
+# refusing. Versions not listed are readable only by builds that know them.
+READABLE_BY: dict[int, int] = {}
+
+
+def _ensure_meta(conn: sqlite3.Connection) -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT)")
+
+
+def min_reader_version(conn: sqlite3.Connection) -> Optional[int]:
+    """What the build that last upgraded this library says older builds need."""
+    has = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_meta'"
+    ).fetchone()
+    if not has:
+        return None
+    row = conn.execute("SELECT value FROM schema_meta WHERE key = 'min_reader'").fetchone()
+    try:
+        return int(row[0]) if row else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _record_min_reader(conn: sqlite3.Connection) -> None:
+    """Only the build that knows the latest schema may say who can read it."""
+    if schema_version(conn) != LATEST_VERSION:
+        return
+    _ensure_meta(conn)
+    conn.execute(
+        "INSERT INTO schema_meta(key, value) VALUES ('min_reader', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (str(READABLE_BY.get(LATEST_VERSION, LATEST_VERSION)),),
+    )
+    conn.commit()
 
 
 def schema_version(conn: Optional[sqlite3.Connection] = None) -> int:
@@ -383,6 +424,12 @@ def migrate(conn: Optional[sqlite3.Connection] = None) -> dict:
     conn.commit()
     current = schema_version(conn)
     if current > LATEST_VERSION:
+        floor = min_reader_version(conn)
+        if floor is not None and floor <= LATEST_VERSION:
+            # A newer build upgraded it but marked it safe for us: use it as
+            # is, without touching the schema.
+            return {"from": current, "to": current, "applied": [], "backup": None,
+                    "compat": True}
         raise RuntimeError(
             f"Database schema v{current} is newer than this Memora build "
             f"(supports up to v{LATEST_VERSION}). Refusing to modify it."
@@ -404,6 +451,7 @@ def migrate(conn: Optional[sqlite3.Connection] = None) -> dict:
             conn.rollback()
             raise
         applied.append(version)
+    _record_min_reader(conn)
     return {"from": current, "to": schema_version(conn), "applied": applied, "backup": backup}
 
 
