@@ -81,6 +81,7 @@ const HeatLayerClass = (L.Layer as unknown as { extend: (o: object) => unknown }
     map.off('move zoom', this._follow, this)
     if (this._frame) cancelAnimationFrame(this._frame)
     this._frame = null
+    this._stopZoomAnim()
   },
 
   /** Redraw once per animation frame while the map moves. Skipped during a
@@ -101,8 +102,8 @@ const HeatLayerClass = (L.Layer as unknown as { extend: (o: object) => unknown }
     const size = this._map.getSize()
     canvas.width = size.x
     canvas.height = size.y
-    const animated = this._map.options.zoomAnimation && L.Browser.any3d
-    L.DomUtil.addClass(canvas, 'leaflet-zoom-' + (animated ? 'animated' : 'hide'))
+    // No 'leaflet-zoom-animated': zoom animations are redrawn frame by frame
+    // (_animateZoom), not stretched with a CSS transform.
     this._ctx = canvas.getContext('2d')
     this._brush = this._buildBrush()
     this._grad = this._buildGradient()
@@ -145,41 +146,82 @@ const HeatLayerClass = (L.Layer as unknown as { extend: (o: object) => unknown }
     this._redraw()
   },
 
+  /** Wheel / +/- zoom. Leaflet stretches tile layers with a CSS transition;
+   *  stretching the heatmap the same way scales the blobs with the zoom and
+   *  they jump back to their real size at the end (the brush size is clamped).
+   *  Instead redraw every frame: each point moves on the same eased path as
+   *  the tiles, and the brush size eases between its start and end sizes. */
   _animateZoom(this: any, e: { zoom: number; center: L.LatLng }) {
-    const scale = this._map.getZoomScale(e.zoom)
-    const offset = (this._map as any)
-      ._getCenterOffset(e.center)
-      ._multiplyBy(-scale)
-      .subtract((this._map as any)._getMapPanePos())
-    L.DomUtil.setTransform(this._canvas, offset, scale)
+    this._stopZoomAnim()
+    const map = this._map as L.Map
+    const size = map.getSize()
+    const half = size.divideBy(2)
+    const c1 = map.project(e.center, e.zoom)
+    const pts = (this._points as HeatPoint[]).map((p) => {
+      const a = map.latLngToContainerPoint([p.lat, p.lng])
+      const b = map.project([p.lat, p.lng], e.zoom).subtract(c1).add(half)
+      return { ax: a.x, ay: a.y, bx: b.x, by: b.y, p }
+    })
+    const r0 = this._radiusAt(map.getZoom())
+    const r1 = this._radiusAt(e.zoom)
+    // Leaflet's zoom transition: 0.25s cubic-bezier(0,0,0.25,1)
+    const duration = 250
+    const ease = (t: number): number => 1 - Math.pow(1 - t, 3)
+    const start = performance.now()
+    const step = (now: number): void => {
+      const t = Math.min(1, (now - start) / duration)
+      const k = ease(t)
+      this._draw(
+        pts.map((q) => ({ x: q.ax + (q.bx - q.ax) * k, y: q.ay + (q.by - q.ay) * k, p: q.p })),
+        r0 + (r1 - r0) * k
+      )
+      this._zoomFrame = t < 1 ? requestAnimationFrame(step) : null
+    }
+    this._zoomFrame = requestAnimationFrame(step)
+  },
+
+  _stopZoomAnim(this: any) {
+    if (this._zoomFrame) cancelAnimationFrame(this._zoomFrame)
+    this._zoomFrame = null
+  },
+
+  /** Brush radius (px) at a zoom: a point covers a consistent ground area
+   *  (each zoom level doubles pixels per metre), clamped so points never
+   *  disappear or balloon. */
+  _radiusAt(this: any, zoom: number): number {
+    const scale = Math.min(
+      Math.max(Math.pow(2, zoom - this.options.refZoom), this.options.minScale),
+      this.options.maxScale
+    )
+    return (this.options.radius + this.options.blur) * scale
   },
 
   _redraw(this: any) {
+    if (!this._map || !this._ctx) return
+    this._stopZoomAnim()
+    const map = this._map as L.Map
+    this._draw(
+      (this._points as HeatPoint[]).map((p) => {
+        const pt = map.latLngToContainerPoint([p.lat, p.lng])
+        return { x: pt.x, y: pt.y, p }
+      }),
+      this._radiusAt(map.getZoom())
+    )
+  },
+
+  /** Paint points at container positions with brush radius r, then colourise. */
+  _draw(this: any, pts: { x: number; y: number; p: HeatPoint }[], r: number) {
     if (!this._map || !this._ctx) return
     const ctx = this._ctx as CanvasRenderingContext2D
     const size = this._map.getSize()
     ctx.clearRect(0, 0, size.x, size.y)
     const max = this.options.max || 1
-
-    // Scale the brush by zoom so a point maps to a consistent ground area:
-    // each zoom level doubles the pixels-per-metre, so scale by 2^(zoom-ref),
-    // clamped so points never disappear or balloon.
-    const scale = Math.min(
-      Math.max(
-        Math.pow(2, this._map.getZoom() - this.options.refZoom),
-        this.options.minScale
-      ),
-      this.options.maxScale
-    )
-    const r0 = this.options.radius + this.options.blur
-    const r = r0 * scale
     const d = r * 2
 
-    for (const p of this._points as HeatPoint[]) {
-      const pt = this._map.latLngToContainerPoint([p.lat, p.lng])
-      if (pt.x < -r || pt.y < -r || pt.x > size.x + r || pt.y > size.y + r) continue
+    for (const { x, y, p } of pts) {
+      if (x < -r || y < -r || x > size.x + r || y > size.y + r) continue
       ctx.globalAlpha = Math.min(Math.max((p.value ?? 1) / max, this.options.minOpacity), 1)
-      ctx.drawImage(this._brush, pt.x - r, pt.y - r, d, d)
+      ctx.drawImage(this._brush, x - r, y - r, d, d)
     }
     ctx.globalAlpha = 1
 
