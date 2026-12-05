@@ -8,6 +8,7 @@ import {
   parentChildPairs,
   solveSpacing,
   applyOffsets,
+  connectedTo,
   pruneOffsets
 } from './familyLayout'
 
@@ -185,5 +186,18 @@ describe('manual card offsets', () => {
     expect(pruneOffsets({ 1: { dx: 5, dy: 0 }, 2: { dx: 9, dy: 9 }, 3: { dx: 0.2, dy: 0.1 } }, [1, 3])).toEqual({
       1: { dx: 5, dy: 0 }
     })
+  })
+})
+
+describe('connectedTo (hover highlight)', () => {
+  it('includes siblings through shared parents, not just stored links', () => {
+    // Grandpa(4) + Grandma(5) parents of Dad(2), Aunt(9), Uncle(10); Aunt's son Cousin(11)
+    const es = [
+      e(4, 2, 'parent'), e(5, 2, 'parent'), e(4, 9, 'parent'), e(5, 9, 'parent'),
+      e(4, 10, 'parent'), e(5, 10, 'parent'), e(4, 5, 'spouse'), e(11, 9, 'child')
+    ]
+    expect([...connectedTo(9, es)].sort((a, b) => a - b)).toEqual([2, 4, 5, 9, 10, 11])
+    // a parent's other children aren't their "siblings"
+    expect(connectedTo(4, es).has(11)).toBe(false)
   })
 })
