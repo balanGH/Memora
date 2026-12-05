@@ -570,6 +570,24 @@ class HideIn(BaseModel):
     hidden: bool
 
 
+class PersonDetailsIn(BaseModel):
+    gender: Optional[str] = None
+    birth_year: Optional[int] = None
+
+
+@app.put("/api/people/{person_id}/details")
+def put_person_details(person_id: int, body: PersonDetailsIn) -> dict:
+    """Set gender / birth year. Only fields present in the body change;
+    an explicit null clears that field."""
+    fields = {k: getattr(body, k) for k in body.model_fields_set}
+    try:
+        return {"person": repository.set_person_details(person_id, **fields)}
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.post("/api/people/{person_id}/hide")
 def post_hide_person(person_id: int, body: HideIn) -> dict:
     repository.set_person_hidden(person_id, body.hidden)
