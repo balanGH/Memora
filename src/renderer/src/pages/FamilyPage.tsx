@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Alert,
@@ -12,10 +12,12 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
+  FormControlLabel,
   IconButton,
   MenuItem,
   Paper,
   Stack,
+  Switch,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
@@ -51,6 +53,17 @@ import { useNotify } from '../context/FeedbackContext'
 type Lang = 'en' | 'ta' | 'both'
 const LANG_KEY = 'memora.family.lang'
 const FOCUS_KEY = 'memora.family.focus'
+const AUTO_KEY = 'memora.family.autoParents'
+/** parent links the user undid or deleted: never auto-added again */
+const NO_AUTO_KEY = 'memora.family.noAutoParents'
+const linkKey = (parent: number, child: number): string => `${parent}-${child}`
+function readNoAuto(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(NO_AUTO_KEY) ?? '[]') as string[])
+  } catch {
+    return new Set()
+  }
+}
 
 interface PersonInfo extends KinPerson {
   photo_count?: number
@@ -157,27 +170,69 @@ export default function FamilyPage(): JSX.Element {
     () => (focus === null ? new Map<number, Kin>() : kinshipFrom(focus, peopleList, kinEdges)),
     [focus, peopleList, kinEdges]
   )
-  // parent links the family implies (a parent's spouse, a sibling's parents)
-  const missing = useMemo(() => missingParentLinks(kinEdges), [kinEdges])
-  const [addingMissing, setAddingMissing] = useState(false)
-  const addMissing = async (list: typeof missing): Promise<void> => {
-    setAddingMissing(true)
-    let ok = 0
-    const failed: string[] = []
-    for (const m of list) {
-      try {
-        await api.addRelation({ person_a: m.parent, person_b: m.child, kind: 'parent' })
-        ok++
-      } catch (e) {
-        failed.push(`${nameOf(people.get(m.parent), m.parent)}: ${errorText(e)}`)
-      }
-    }
-    setAddingMissing(false)
-    notify(failed.length ? `${ok} added · ${failed.length} failed (${failed[0]})` : `${ok} parent link${ok === 1 ? '' : 's'} added`, {
-      severity: failed.length ? 'warning' : 'success'
+  // parent links the family implies (a parent's spouse, a sibling's parents).
+  // Added automatically (with Undo) unless the user turned that off; links
+  // the user undid or deleted are never re-added.
+  const [autoParents, setAutoParents] = useState(() => localStorage.getItem(AUTO_KEY) !== '0')
+  useEffect(() => localStorage.setItem(AUTO_KEY, autoParents ? '1' : '0'), [autoParents])
+  const [noAuto, setNoAuto] = useState<Set<string>>(readNoAuto)
+  const dismiss = useCallback((keys: string[]) => {
+    setNoAuto((prev) => {
+      const next = new Set([...prev, ...keys])
+      localStorage.setItem(NO_AUTO_KEY, JSON.stringify([...next]))
+      return next
     })
-    load()
-  }
+  }, [])
+  const missing = useMemo(
+    () => missingParentLinks(kinEdges).filter((m) => !noAuto.has(linkKey(m.parent, m.child))),
+    [kinEdges, noAuto]
+  )
+  const [addingMissing, setAddingMissing] = useState(false)
+  const tried = useRef(new Set<string>()) // never retry a link that failed
+  const addMissing = useCallback(
+    async (list: typeof missing, auto = false): Promise<void> => {
+      setAddingMissing(true)
+      const created: { id: number; key: string }[] = []
+      const failed: string[] = []
+      for (const m of list) {
+        tried.current.add(linkKey(m.parent, m.child))
+        try {
+          const r = await api.addRelation({ person_a: m.parent, person_b: m.child, kind: 'parent' })
+          created.push({ id: r.relation.id, key: linkKey(m.parent, m.child) })
+        } catch (e) {
+          failed.push(`${nameOf(people.get(m.parent), m.parent)}: ${errorText(e)}`)
+        }
+      }
+      setAddingMissing(false)
+      const first = list[0]
+      const what =
+        created.length === 1 && first
+          ? `Linked ${nameOf(people.get(first.parent), first.parent)} as ${nameOf(people.get(first.child), first.child)}’s parent`
+          : `Linked ${created.length} implied parents`
+      if (created.length || failed.length) {
+        notify(
+          (auto ? `${what} automatically` : what) + (failed.length ? ` · ${failed.length} failed (${failed[0]})` : ''),
+          {
+            severity: failed.length ? 'warning' : 'success',
+            undo: created.length
+              ? async () => {
+                  dismiss(created.map((c) => c.key))
+                  for (const c of created) await api.deleteRelation(c.id).catch(() => {})
+                  load()
+                }
+              : undefined
+          }
+        )
+      }
+      load()
+    },
+    [people, notify, dismiss, load]
+  )
+  useEffect(() => {
+    if (!loaded || !autoParents || addingMissing) return
+    const todo = missing.filter((m) => !tried.current.has(linkKey(m.parent, m.child)))
+    if (todo.length) addMissing(todo, true)
+  }, [loaded, autoParents, addingMissing, missing, addMissing])
   const suggestions = useMemo(() => cleanupSuggestions(peopleList, edges.map((e) => ({
     id: e.id, a: e.person_a, b: e.person_b, kind: kindOf(e), label: e.label
   }))), [peopleList, edges])
@@ -350,6 +405,13 @@ export default function FamilyPage(): JSX.Element {
           <ToggleButton value="ta">தமிழ்</ToggleButton>
           <ToggleButton value="both">Both</ToggleButton>
         </ToggleButtonGroup>
+        <Tooltip title="A parent's spouse becomes the other parent, and brothers and sisters share parents. Each addition can be undone.">
+          <FormControlLabel
+            control={<Switch size="small" checked={autoParents} onChange={(e) => setAutoParents(e.target.checked)} />}
+            label="Auto-complete parents"
+            sx={{ ml: 0.5, '& .MuiFormControlLabel-label': { fontSize: 14 } }}
+          />
+        </Tooltip>
         <Box sx={{ flex: 1 }} />
         {focus !== null && (
           <Button startIcon={<EditIcon />} onClick={() => setEditing(focus)}>
@@ -390,7 +452,7 @@ export default function FamilyPage(): JSX.Element {
         </Paper>
       )}
 
-      {missing.length > 0 && (
+      {missing.length > 0 && !(autoParents && missing.every((m) => !tried.current.has(linkKey(m.parent, m.child)))) && (
         <Paper variant="outlined" sx={{ p: 1.5, mb: 2, borderRadius: 3 }} data-testid="missing-links">
           <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
             <AutoFixHighIcon fontSize="small" color="primary" />
@@ -556,13 +618,16 @@ export default function FamilyPage(): JSX.Element {
           <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
             {focusName}’s family
           </Typography>
-          <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))' }}>
+          <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))' }}>
             {groups.map(({ g, items }) => (
-              <Paper key={g} variant="outlined" sx={{ p: 1.5, borderRadius: 3 }}>
+              // big groups take the full row and flow into columns instead of
+              // one long list
+              <Paper key={g} variant="outlined" data-testid={`group-${g}`}
+                sx={{ p: 1.5, borderRadius: 3, minWidth: 0, gridColumn: items.length > 3 ? '1 / -1' : undefined }}>
                 <Typography variant="overline" color="text.secondary">
-                  {GROUP_TITLE[g]}
+                  {GROUP_TITLE[g]} ({items.length})
                 </Typography>
-                <Stack spacing={0.5}>
+                <Box sx={{ display: 'grid', gap: 0.5, gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))' }}>
                   {items.map((k) => (
                     <Stack
                       key={k.id}
@@ -580,7 +645,7 @@ export default function FamilyPage(): JSX.Element {
                         <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
                           {nameOf(people.get(k.id), k.id)}
                         </Typography>
-                        <Typography variant="caption" color="text.secondary" noWrap component="div">
+                        <Typography variant="caption" color="text.secondary" component="div" sx={{ lineHeight: 1.35 }}>
                           {lang !== 'ta' && k.en}
                           {lang === 'both' && ' · '}
                           {lang !== 'en' && `${k.ta} (${k.taLatin})`}
@@ -593,7 +658,7 @@ export default function FamilyPage(): JSX.Element {
                       </Box>
                     </Stack>
                   ))}
-                </Stack>
+                </Box>
               </Paper>
             ))}
           </Box>
@@ -636,6 +701,7 @@ export default function FamilyPage(): JSX.Element {
           edges={edges}
           onClose={() => setEditing(null)}
           onChanged={load}
+          onParentLinkRemoved={(parent, child) => dismiss([linkKey(parent, child)])}
         />
       )}
     </Box>
@@ -650,7 +716,8 @@ function PersonEditor({
   named,
   edges,
   onClose,
-  onChanged
+  onChanged,
+  onParentLinkRemoved
 }: {
   personId: number
   people: Map<number, PersonInfo>
@@ -658,6 +725,7 @@ function PersonEditor({
   edges: RelationEdge[]
   onClose: () => void
   onChanged: () => void
+  onParentLinkRemoved: (parent: number, child: number) => void
 }): JSX.Element {
   const notify = useNotify()
   const p = people.get(personId)
@@ -705,7 +773,10 @@ function PersonEditor({
   }
   const remove = async (id: number): Promise<void> => {
     try {
+      const e = edges.find((x) => x.id === id)
       await api.deleteRelation(id)
+      if (e && kindOf(e) === 'parent') onParentLinkRemoved(e.person_a, e.person_b)
+      if (e && kindOf(e) === 'child') onParentLinkRemoved(e.person_b, e.person_a)
       onChanged()
     } catch (e) {
       notify(errorText(e), { severity: 'error' })
