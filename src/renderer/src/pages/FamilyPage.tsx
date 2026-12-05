@@ -38,6 +38,7 @@ import {
   familyOf,
   GROUP_ORDER,
   GROUP_TITLE,
+  guessGenders,
   KIN_KINDS,
   kinshipFrom,
   type Kin,
@@ -194,16 +195,31 @@ export default function FamilyPage(): JSX.Element {
   const tagLine = useCallback(
     (k: Kin | undefined): string | null => {
       if (!k || !k.code || lang === 'en') return null
-      return lang === 'ta' ? k.ta : `${k.ta} · ${k.taLatin}`
+      // long terms: Tamil script only, so the pill stays within the card
+      const both = `${k.ta} · ${k.taLatin}`
+      return lang === 'ta' || both.length > 20 ? k.ta : both
     },
     [lang]
   )
 
-  // people whose term is uncertain because gender / birth year is missing
+  // family members whose gender isn't set (terms may be a guess or show
+  // both options): offer one-click Male / Female
+  const guessed = useMemo(() => guessGenders(peopleList, kinEdges), [peopleList, kinEdges])
   const uncertain = useMemo(
-    () => [...kin.values()].filter((k) => k.code && (k.taLatin.includes(' / ') || !people.get(k.id)?.gender)),
+    () =>
+      [...kin.values()].filter(
+        (k) => k.code && (!people.get(k.id)?.gender || k.taLatin.includes(' / '))
+      ),
     [kin, people]
   )
+  const setGender = async (id: number, gender: 'male' | 'female'): Promise<void> => {
+    try {
+      await api.setPersonDetails(id, { gender })
+      load()
+    } catch (e) {
+      notify(errorText(e), { severity: 'error' })
+    }
+  }
   const others = useMemo(() => {
     if (focus === null) return []
     return edges
@@ -388,9 +404,9 @@ export default function FamilyPage(): JSX.Element {
             nodes={treeNodes}
             edges={treeEdges}
             onOpen={(id) => navigate(`/people/${id}`)}
-            colorOf={() => '#8ab4f8'}
-            labelOf={(e) => e.label}
-            showOthers={false}
+            colorOf={(e) => (e.kind === 'sibling' ? '#4fc3f7' : '#ba68c8')}
+            labelOf={(e) => (e.kind === 'sibling' ? 'sibling' : e.label)}
+            showOthers
             resetSignal={resetSignal}
             height={full ? winH : undefined}
             selectedId={focus}
@@ -434,20 +450,41 @@ export default function FamilyPage(): JSX.Element {
       {uncertain.length > 0 && (
         <Alert severity="info" sx={{ mt: 2, borderRadius: 3, '& .MuiAlert-message': { width: '100%' } }}>
           <Typography variant="body2" sx={{ mb: 1 }}>
-            Set gender and birth year to get exact terms (e.g. Akka vs Thangai, Periyappa vs Chithappa) for:
+            Confirm gender (and add a birth year in Edit) to get exact terms — e.g. Mamanar vs Mamiyar, Akka vs Thangai:
           </Typography>
-          <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
-            {uncertain.map((k) => (
-              <Chip
-                key={k.id}
-                avatar={<Avatar src={personFaceUrl(k.id)} />}
-                label={`${nameOf(people.get(k.id), k.id)} · ${k.en}`}
-                onClick={() => setEditing(k.id)}
-                icon={<EditIcon />}
-                variant="outlined"
-              />
-            ))}
-          </Stack>
+          <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: 'repeat(auto-fill, minmax(330px, 1fr))' }}>
+            {uncertain.map((k) => {
+              const p = people.get(k.id)
+              const g = guessed.get(k.id)
+              return (
+                <Stack key={k.id} direction="row" spacing={1} alignItems="center" data-testid={`gender-${k.id}`}
+                  sx={{ p: 0.75, borderRadius: 2, bgcolor: 'background.paper' }}>
+                  <Avatar src={personFaceUrl(k.id)} sx={{ width: 32, height: 32 }} />
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+                      {nameOf(p, k.id)}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" noWrap component="div">
+                      {k.en}
+                      {g && !p?.gender && ` · guessed ${g} from spouse`}
+                    </Typography>
+                  </Box>
+                  {!p?.gender ? (
+                    <ToggleButtonGroup size="small" exclusive value={g ?? null} aria-label={`Gender of ${nameOf(p, k.id)}`}
+                      onChange={(_, v) => v && setGender(k.id, v)}>
+                      <ToggleButton value="male" aria-label="Male" onClick={() => g === 'male' && setGender(k.id, 'male')}>Male</ToggleButton>
+                      <ToggleButton value="female" aria-label="Female" onClick={() => g === 'female' && setGender(k.id, 'female')}>Female</ToggleButton>
+                    </ToggleButtonGroup>
+                  ) : null}
+                  <Tooltip title="Edit details and links">
+                    <IconButton size="small" aria-label={`Edit ${nameOf(p, k.id)}`} onClick={() => setEditing(k.id)}>
+                      <EditIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                </Stack>
+              )
+            })}
+          </Box>
         </Alert>
       )}
 
