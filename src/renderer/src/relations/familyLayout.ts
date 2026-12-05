@@ -393,3 +393,20 @@ export function pruneOffsets(offsets: Offsets, ids: Iterable<number>): Offsets {
   }
   return out
 }
+
+/**
+ * People to highlight with `id`: everyone directly linked to them, plus
+ * brothers and sisters who share a parent with them (siblings are usually
+ * related through their parents, not by a stored sibling link).
+ */
+export function connectedTo(id: number, edges: FEdge[]): Set<number> {
+  const s = new Set<number>([id])
+  for (const e of edges) {
+    if (e.a === id) s.add(e.b)
+    if (e.b === id) s.add(e.a)
+  }
+  const pc = parentChildPairs(edges)
+  const myParents = new Set(pc.filter(([, c]) => c === id).map(([p]) => p))
+  for (const [p, c] of pc) if (myParents.has(p)) s.add(c)
+  return s
+}

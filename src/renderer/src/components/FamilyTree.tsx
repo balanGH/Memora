@@ -6,6 +6,7 @@ import RestartAltIcon from '@mui/icons-material/RestartAlt'
 import { personFaceUrl } from '../api/client'
 import {
   applyOffsets,
+  connectedTo,
   DEFAULT_LAYOUT,
   type FEdge,
   type FNode,
@@ -269,15 +270,7 @@ export default function FamilyTree({
   // with dimUnselected off, hovering the selected card (right after clicking
   // it) doesn't dim anyone either
   const focusId = dimUnselected ? (selectedId ?? hover) : hover === selectedId ? null : hover
-  const focus = useMemo(() => {
-    if (focusId === null) return null
-    const s = new Set<number>([focusId])
-    for (const e of edges) {
-      if (e.a === focusId) s.add(e.b)
-      if (e.b === focusId) s.add(e.a)
-    }
-    return s
-  }, [focusId, edges])
+  const focus = useMemo(() => (focusId === null ? null : connectedTo(focusId, edges)), [focusId, edges])
   const dimNode = (id: number): number => (focus && !focus.has(id) ? 0.35 : 1)
   const dimLink = (ids: number[]): number =>
     focus && !ids.every((id) => focus.has(id)) ? 0.15 : 1
