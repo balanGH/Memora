@@ -419,7 +419,27 @@ LATEST_VERSION = MIGRATIONS[-1][0]
 # (only additive changes since then). A newer build records it in the library
 # so older builds — other branches, an older release — can open it instead of
 # refusing. Versions not listed are readable only by builds that know them.
-READABLE_BY: dict[int, int] = {}
+# v3 (relationship kind column + unique pair index) and v4 (nullable person
+# details) only add things: builds from v2 on can read and write such a
+# library. Links they save without a kind are repaired on the next start of a
+# build that knows kinds (_repair_relation_kinds).
+READABLE_BY: dict[int, int] = {3: 2, 4: 2}
+
+
+def _repair_relation_kinds(conn: sqlite3.Connection) -> None:
+    """Give links saved by an older build (kind left at 'custom') the kind
+    their label names, e.g. label 'parent' -> kind 'parent'."""
+    if "kind" not in _columns(conn, "relationships"):
+        return
+    for kind, directed in RELATION_KINDS.items():
+        if kind == "custom":
+            continue
+        conn.execute(
+            "UPDATE relationships SET kind = ? "
+            "WHERE kind = 'custom' AND lower(trim(label)) = ? AND directed = ?",
+            (kind, kind, int(bool(directed))),
+        )
+    conn.commit()
 
 
 def _ensure_meta(conn: sqlite3.Connection) -> None:
@@ -497,6 +517,7 @@ def migrate(conn: Optional[sqlite3.Connection] = None) -> dict:
             conn.rollback()
             raise
         applied.append(version)
+    _repair_relation_kinds(conn)
     _record_min_reader(conn)
     return {"from": current, "to": schema_version(conn), "applied": applied, "backup": backup}
 
