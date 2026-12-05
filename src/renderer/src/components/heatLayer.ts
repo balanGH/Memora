@@ -64,6 +64,9 @@ const HeatLayerClass = (L.Layer as unknown as { extend: (o: object) => unknown }
     map.getPanes().overlayPane.appendChild(this._canvas)
     map.on('moveend', this._reset, this)
     map.on('resize', this._reset, this) // container resized (invalidateSize)
+    // flyTo / dragging move and zoom frame by frame without 'zoomanim': follow
+    // them, or the old heatmap trails along at the wrong scale until the end
+    map.on('move zoom', this._follow, this)
     if (map.options.zoomAnimation && L.Browser.any3d) {
       map.on('zoomanim', this._animateZoom, this)
     }
@@ -75,6 +78,19 @@ const HeatLayerClass = (L.Layer as unknown as { extend: (o: object) => unknown }
     map.off('moveend', this._reset, this)
     map.off('resize', this._reset, this)
     map.off('zoomanim', this._animateZoom, this)
+    map.off('move zoom', this._follow, this)
+    if (this._frame) cancelAnimationFrame(this._frame)
+    this._frame = null
+  },
+
+  /** Redraw once per animation frame while the map moves. Skipped during a
+   *  CSS zoom animation (wheel / +/-), which scales the canvas itself. */
+  _follow(this: any) {
+    if (this._frame || (this._map as any)._animatingZoom) return
+    this._frame = requestAnimationFrame(() => {
+      this._frame = null
+      if (this._map && !(this._map as any)._animatingZoom) this._reset()
+    })
   },
 
   _initCanvas(this: any) {
