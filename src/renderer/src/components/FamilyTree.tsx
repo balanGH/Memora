@@ -2,13 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Box, IconButton, Stack, Tooltip, useTheme } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import RemoveIcon from '@mui/icons-material/Remove'
-import FitScreenIcon from '@mui/icons-material/FitScreen'
+import RestartAltIcon from '@mui/icons-material/RestartAlt'
 import { personFaceUrl } from '../api/client'
 import {
+  applyOffsets,
   DEFAULT_LAYOUT,
   type FEdge,
   type FNode,
-  layoutFamily
+  layoutFamily,
+  type Offsets,
+  pruneOffsets
 } from '../relations/familyLayout'
 
 interface Props {
@@ -41,6 +44,17 @@ const R = 12 // connector corner radius
 const ARC_MAX = 90 // tallest arc above a row (same-row links)
 const MIN_K = 0.25
 const MAX_K = 2.2
+const OFFSETS_KEY = 'memora.familyTree.offsets'
+const NUDGE = 20 // Alt+arrow step
+
+function readOffsets(): Offsets {
+  try {
+    const v = JSON.parse(localStorage.getItem(OFFSETS_KEY) ?? '{}')
+    return v && typeof v === 'object' ? (v as Offsets) : {}
+  } catch {
+    return {}
+  }
+}
 
 /** Orthogonal connector from (x1,y1) down to (x2,y2) via a horizontal bus at
  *  busY, with rounded corners. */
@@ -87,9 +101,39 @@ export default function FamilyTree({
   const [width, setWidth] = useState(900)
   const [view, setView] = useState({ k: 1, tx: 0, ty: 0 })
   const [hover, setHover] = useState<number | null>(null)
-  const drag = useRef<{ x: number; y: number; tx: number; ty: number; moved: boolean } | null>(null)
+  // a press on the canvas pans; a press on a card (card set) moves that card
+  const drag = useRef<{
+    x: number
+    y: number
+    tx: number
+    ty: number
+    moved: boolean
+    card?: number
+    ox?: number
+    oy?: number
+  } | null>(null)
 
-  const layout = useMemo(() => layoutFamily(nodes, edges), [nodes, edges])
+  const auto = useMemo(() => layoutFamily(nodes, edges), [nodes, edges])
+  // Cards the user dragged keep their place (saved across sessions).
+  const [offsets, setOffsets] = useState<Offsets>(readOffsets)
+  useEffect(() => {
+    localStorage.setItem(OFFSETS_KEY, JSON.stringify(offsets))
+  }, [offsets])
+  const moved = useMemo(() => applyOffsets(auto, offsets), [auto, offsets])
+  const layout = useMemo(() => ({ ...auto, nodes: moved.nodes, bounds: moved.bounds }), [auto, moved])
+  const hasOffsets = nodes.some((n) => offsets[n.id])
+  // the card last grabbed is drawn on top, so dropping it on another card
+  // never hides it
+  const [topId, setTopId] = useState<number | null>(null)
+  const drawOrder = useMemo(
+    () => (topId === null ? nodes : [...nodes.filter((n) => n.id !== topId), ...nodes.filter((n) => n.id === topId)]),
+    [nodes, topId]
+  )
+  const nudge = (id: number, dx: number, dy: number): void =>
+    setOffsets((o) => {
+      const cur = o[id] ?? { dx: 0, dy: 0 }
+      return pruneOffsets({ ...o, [id]: { dx: cur.dx + dx, dy: cur.dy + dy } }, nodes.map((n) => n.id))
+    })
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes])
 
   // track container width (responsive)
@@ -166,12 +210,27 @@ export default function FamilyTree({
       // retarget the click of a simple tap to the canvas, so cards and
       // buttons would never receive it.
       ;(e.currentTarget as Element).setPointerCapture?.(e.pointerId)
+      // raise the card only now: re-ordering it on press would cancel the click
+      if (d.card !== undefined) setTopId(d.card)
     }
-    if (d.moved) setView((v) => ({ ...v, tx: d.tx + dx, ty: d.ty + dy }))
+    if (!d.moved) return
+    if (d.card !== undefined) {
+      const id = d.card
+      const k = view.k
+      setOffsets((o) => ({ ...o, [id]: { dx: d.ox! + dx / k, dy: d.oy! + dy / k } }))
+    } else setView((v) => ({ ...v, tx: d.tx + dx, ty: d.ty + dy }))
   }
   const onUp = (): void => {
+    const d = drag.current
+    if (d?.card !== undefined && d.moved) setOffsets((o) => pruneOffsets(o, nodes.map((n) => n.id)))
     // keep the moved flag until the click handlers have run
     setTimeout(() => (drag.current = null), 0)
+  }
+  const onCardDown = (e: React.PointerEvent, id: number): void => {
+    if (e.button !== 0) return
+    e.stopPropagation() // move the card, not the canvas
+    const o = offsets[id] ?? { dx: 0, dy: 0 }
+    drag.current = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty, moved: false, card: id, ox: o.dx, oy: o.dy }
   }
 
   // People directly linked to the focused person: the pinned selection
@@ -356,6 +415,7 @@ export default function FamilyTree({
             if (!pa || !pb) return null
             const [l, r] = pa.x < pb.x ? [pa, pb] : [pb, pa]
             const mx = (l.x + r.x) / 2
+            const my = (l.y + r.y) / 2
             const sp = edges.find(
               (x) => x.kind === 'spouse' && ((x.a === a && x.b === b) || (x.a === b && x.b === a))
             )
@@ -371,9 +431,9 @@ export default function FamilyTree({
                   }}
                 >
                   {/* generous invisible hit area: the ring is small on screen */}
-                  <circle cx={mx} cy={l.y} r={20} fill="transparent" />
-                  <circle cx={mx} cy={l.y} r={11} fill={cardFill} stroke={spouseColor} strokeWidth={2} />
-                  <text x={mx} y={l.y + 4} textAnchor="middle" fontSize={12} fill={spouseColor} pointerEvents="none">
+                  <circle cx={mx} cy={my} r={20} fill="transparent" />
+                  <circle cx={mx} cy={my} r={11} fill={cardFill} stroke={spouseColor} strokeWidth={2} />
+                  <text x={mx} y={my + 4} textAnchor="middle" fontSize={12} fill={spouseColor} pointerEvents="none">
                     ♥
                   </text>
                   {editable && <title>Edit spouse relationship</title>}
@@ -383,7 +443,7 @@ export default function FamilyTree({
           })}
 
           {/* person cards */}
-          {nodes.map((n) => {
+          {drawOrder.map((n) => {
             const p = P.get(n.id)
             if (!p) return null
             const hot = hover === n.id
@@ -406,10 +466,11 @@ export default function FamilyTree({
                 tabIndex={0}
                 aria-pressed={onSelect ? picked : undefined}
                 aria-label={
-                  `${name}. ${onSelect ? 'Space shows connections; ' : ''}Enter opens photos` +
+                  `${name}. ${onSelect ? 'Space shows connections; ' : ''}Enter opens photos; Alt+arrows move the card` +
                   (onPersonMenu ? '; Menu key or Shift+F10 edits relationships' : '')
                 }
-                style={{ cursor: 'pointer', outline: 'none' }}
+                style={{ cursor: drag.current?.card === n.id && drag.current.moved ? 'grabbing' : 'pointer', outline: 'none' }}
+                onPointerDown={(ev) => onCardDown(ev, n.id)}
                 onPointerEnter={() => setHover(n.id)}
                 onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
                 onFocus={() => setHover(n.id)}
@@ -428,7 +489,11 @@ export default function FamilyTree({
                   onPersonMenu(n.id, ev.currentTarget)
                 }}
                 onKeyDown={(ev) => {
-                  if (ev.key === 'Enter') {
+                  const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key]
+                  if (ev.altKey && step) {
+                    ev.preventDefault()
+                    nudge(n.id, step[0] * NUDGE, step[1] * NUDGE)
+                  } else if (ev.key === 'Enter') {
                     ev.preventDefault()
                     onOpen(n.id)
                   } else if (ev.key === ' ') {
@@ -528,11 +593,13 @@ export default function FamilyTree({
             <RemoveIcon fontSize="small" />
           </IconButton>
         </Tooltip>
-        <Tooltip title="Fit to screen" placement="left">
-          <IconButton size="small" aria-label="Fit to screen" onClick={fit}>
-            <FitScreenIcon fontSize="small" />
-          </IconButton>
-        </Tooltip>
+        {hasOffsets && (
+          <Tooltip title="Reset card positions" placement="left">
+            <IconButton size="small" aria-label="Reset card positions" onClick={() => setOffsets({})}>
+              <RestartAltIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+        )}
       </Stack>
     </Box>
   )

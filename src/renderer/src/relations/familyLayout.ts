@@ -355,3 +355,41 @@ export function layoutFamily(
 
   return { nodes: placed, couples, families, others, outsiders, outsiderY, bounds }
 }
+
+/** Manual nudges the user dragged cards by, keyed by person id. */
+export type Offsets = Record<number, { dx: number; dy: number }>
+
+/** Card positions after the user's manual drags, with recomputed bounds. */
+export function applyOffsets(
+  layout: Pick<FamilyLayout, 'nodes' | 'bounds'>,
+  offsets: Offsets,
+  opts: Pick<LayoutOptions, 'cardW' | 'cardH'> = DEFAULT_LAYOUT
+): { nodes: Map<number, Placed>; bounds: FamilyLayout['bounds'] } {
+  const nodes = new Map<number, Placed>()
+  layout.nodes.forEach((p, id) => {
+    const o = offsets[id]
+    nodes.set(id, o ? { ...p, x: p.x + o.dx, y: p.y + o.dy } : p)
+  })
+  if (!nodes.size) return { nodes, bounds: layout.bounds }
+  const all = [...nodes.values()]
+  return {
+    nodes,
+    bounds: {
+      minX: Math.min(...all.map((p) => p.x)) - opts.cardW / 2,
+      maxX: Math.max(...all.map((p) => p.x)) + opts.cardW / 2,
+      minY: Math.min(...all.map((p) => p.y)) - opts.cardH / 2,
+      maxY: Math.max(...all.map((p) => p.y)) + opts.cardH / 2
+    }
+  }
+}
+
+/** Drop offsets for people no longer in the tree and near-zero nudges. */
+export function pruneOffsets(offsets: Offsets, ids: Iterable<number>): Offsets {
+  const keep = new Set(ids)
+  const out: Offsets = {}
+  for (const [k, o] of Object.entries(offsets)) {
+    const id = Number(k)
+    if (keep.has(id) && Math.abs(o.dx) + Math.abs(o.dy) >= 1) out[id] = o
+  }
+  return out
+}

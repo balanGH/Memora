@@ -6,7 +6,9 @@ import {
   type FNode,
   layoutFamily,
   parentChildPairs,
-  solveSpacing
+  solveSpacing,
+  applyOffsets,
+  pruneOffsets
 } from './familyLayout'
 
 const people = (...ids: number[]): FNode[] => ids.map((id) => ({ id, name: `P${id}` }))
@@ -162,5 +164,26 @@ describe('solveSpacing', () => {
   })
   it('pushes colliding items apart symmetrically', () => {
     expect(solveSpacing([0, 0], [100])).toEqual([-50, 50])
+  })
+})
+
+describe('manual card offsets', () => {
+  it('moves only the dragged card and grows the bounds to include it', () => {
+    const l = layoutFamily(people(1, 2), [e(1, 2, 'parent')])
+    const moved = applyOffsets(l, { 2: { dx: 500, dy: 40 } })
+    expect(moved.nodes.get(1)).toEqual(l.nodes.get(1))
+    expect(moved.nodes.get(2)!.x).toBe(l.nodes.get(2)!.x + 500)
+    expect(moved.nodes.get(2)!.y).toBe(l.nodes.get(2)!.y + 40)
+    expect(moved.bounds.maxX).toBe(moved.nodes.get(2)!.x + DEFAULT_LAYOUT.cardW / 2)
+    expect(l.nodes.get(2)!.x).not.toBe(moved.nodes.get(2)!.x) // layout itself untouched
+  })
+  it('without offsets keeps the layout bounds', () => {
+    const l = layoutFamily(people(1, 2, 3), [e(1, 2, 'parent'), e(1, 3, 'parent')])
+    expect(applyOffsets(l, {}).bounds).toEqual(l.bounds)
+  })
+  it('prunes people who left the tree and zero nudges', () => {
+    expect(pruneOffsets({ 1: { dx: 5, dy: 0 }, 2: { dx: 9, dy: 9 }, 3: { dx: 0.2, dy: 0.1 } }, [1, 3])).toEqual({
+      1: { dx: 5, dy: 0 }
+    })
   })
 })
