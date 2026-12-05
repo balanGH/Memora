@@ -112,6 +112,9 @@ export default function RelationsPage(): JSX.Element {
   // graph view
   const [resetSignal, setResetSignal] = useState(0)
   const [graphMode, setGraphMode] = useState<'force' | 'tree'>('tree')
+  // person whose connections are pinned as highlighted (single click in the
+  // graph); shared by both views so switching keeps the highlight
+  const [selectedId, setSelectedId] = useState<number | null>(null)
   const [showOthers, setShowOthers] = useState(true)
   const [query, setQuery] = useState('')
   const [kinds, setKinds] = useState<RelationKind[]>([])
@@ -280,6 +283,18 @@ export default function RelationsPage(): JSX.Element {
     setSelEdges(new Set())
     load()
   }
+
+  useEffect(() => {
+    if (selectedId === null) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape' && !dialog && !personMenu) setSelectedId(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selectedId, dialog, personMenu])
+  useEffect(() => {
+    if (selectedId !== null && !graph.nodes.some((n) => n.id === selectedId)) setSelectedId(null)
+  }, [graph, selectedId])
 
   // ---- filtering ----------------------------------------------------------
 
@@ -484,8 +499,9 @@ export default function RelationsPage(): JSX.Element {
         </Button>
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        Family tree (parents above children) or Network view · scroll to zoom · drag to pan · click a
-        face to open that person&apos;s photos. Nothing is linked unless you save it.
+        Family tree (parents above children) or Network view · click a person to highlight their
+        connections · double-click to open their photos · scroll to zoom · drag to pan. Nothing is
+        linked unless you save it.
       </Typography>
 
       {loadError && (
@@ -657,6 +673,8 @@ export default function RelationsPage(): JSX.Element {
                     const edge = graph.edges.find((x) => x.id === id)
                     if (edge) openEdit(edge)
                   }}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
                 />
               ) : (
                 <ForceGraph
@@ -666,8 +684,30 @@ export default function RelationsPage(): JSX.Element {
                   highlight={highlight}
                   resetSignal={resetSignal}
                   layout="force"
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
                 />
               )
+            )}
+            {selectedId !== null && view.nodes.some((n) => n.id === selectedId) && (
+              <Chip
+                avatar={<Avatar src={personFaceUrl(selectedId)} />}
+                label={`Showing ${nameOf(selectedId)}'s connections (${
+                  view.edges.filter((e) => e.person_a === selectedId || e.person_b === selectedId).length
+                }) · double-click to open photos`}
+                onDelete={() => setSelectedId(null)}
+                color="primary"
+                // in the toolbar strip (which the layouts keep free of cards),
+                // left of the Recenter button
+                sx={{
+                  position: 'absolute',
+                  top: 12,
+                  right: 64,
+                  zIndex: 1,
+                  boxShadow: 3,
+                  maxWidth: { xs: 'calc(100% - 80px)', md: 'calc(100% - 520px)' }
+                }}
+              />
             )}
             <Stack
               direction="row"

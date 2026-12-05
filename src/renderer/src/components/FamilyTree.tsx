@@ -29,6 +29,10 @@ interface Props {
   onPersonMenu?: (id: number, anchor: Element) => void
   /** edit one relationship (click a couple ring or a dashed link) */
   onEditEdge?: (edgeId: number) => void
+  /** person whose connections are pinned as highlighted (single click) */
+  selectedId?: number | null
+  /** single click selects / deselects (null = clear); double click opens */
+  onSelect?: (id: number | null) => void
 }
 
 const { cardW: CW, cardH: CH, rowH: ROW } = DEFAULT_LAYOUT
@@ -65,7 +69,9 @@ export default function FamilyTree({
   resetSignal = 0,
   height: fixedHeight,
   onPersonMenu,
-  onEditEdge
+  onEditEdge,
+  selectedId = null,
+  onSelect
 }: Props): JSX.Element {
   // Fit the window (header + toolbar take ~320px) unless a height is given.
   const [winH, setWinH] = useState(() => window.innerHeight)
@@ -168,16 +174,18 @@ export default function FamilyTree({
     setTimeout(() => (drag.current = null), 0)
   }
 
-  // people directly linked to the hovered person (for focus dimming)
+  // People directly linked to the focused person: the pinned selection
+  // (single click) wins over a passing hover.
+  const focusId = selectedId ?? hover
   const focus = useMemo(() => {
-    if (hover === null) return null
-    const s = new Set<number>([hover])
+    if (focusId === null) return null
+    const s = new Set<number>([focusId])
     for (const e of edges) {
-      if (e.a === hover) s.add(e.b)
-      if (e.b === hover) s.add(e.a)
+      if (e.a === focusId) s.add(e.b)
+      if (e.b === focusId) s.add(e.a)
     }
     return s
-  }, [hover, edges])
+  }, [focusId, edges])
   const dimNode = (id: number): number => (focus && !focus.has(id) ? 0.35 : 1)
   const dimLink = (ids: number[]): number =>
     focus && !ids.every((id) => focus.has(id)) ? 0.15 : 1
@@ -201,6 +209,10 @@ export default function FamilyTree({
         onPointerMove={onMove}
         onPointerUp={onUp}
         onPointerLeave={onUp}
+        // a click on empty canvas (not the end of a drag) clears the selection
+        onClick={(ev) => {
+          if (ev.target === ev.currentTarget && !drag.current?.moved) onSelect?.(null)
+        }}
       >
         <defs>
           <marker id="ft-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -376,10 +388,15 @@ export default function FamilyTree({
             if (!p) return null
             const hot = hover === n.id
             const hit = highlight?.has(n.id)
+            const picked = selectedId === n.id
             const name = n.name ?? `Unnamed #${n.id}`
             const avCy = p.y - CH / 2 + 14 + AV / 2
-            const open = (): void => {
-              if (!drag.current?.moved) onOpen(n.id)
+            // single click: highlight this person's connections (again to
+            // clear); double click: open their photos
+            const select = (): void => {
+              if (drag.current?.moved) return
+              if (onSelect) onSelect(picked ? null : n.id)
+              else onOpen(n.id)
             }
             return (
               <g
@@ -387,26 +404,37 @@ export default function FamilyTree({
                 opacity={dimNode(n.id)}
                 role="button"
                 tabIndex={0}
+                aria-pressed={onSelect ? picked : undefined}
                 aria-label={
-                  onPersonMenu
-                    ? `${name}. Enter opens photos; Menu key or Shift+F10 edits relationships`
-                    : `${name}, open photos`
+                  `${name}. ${onSelect ? 'Space shows connections; ' : ''}Enter opens photos` +
+                  (onPersonMenu ? '; Menu key or Shift+F10 edits relationships' : '')
                 }
                 style={{ cursor: 'pointer', outline: 'none' }}
                 onPointerEnter={() => setHover(n.id)}
                 onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
                 onFocus={() => setHover(n.id)}
                 onBlur={() => setHover((h) => (h === n.id ? null : h))}
-                onClick={open}
+                onClick={(ev) => {
+                  ev.stopPropagation()
+                  select()
+                }}
+                onDoubleClick={(ev) => {
+                  ev.stopPropagation()
+                  if (!drag.current?.moved) onOpen(n.id)
+                }}
                 onContextMenu={(ev) => {
                   if (!onPersonMenu) return
                   ev.preventDefault()
                   onPersonMenu(n.id, ev.currentTarget)
                 }}
                 onKeyDown={(ev) => {
-                  if (ev.key === 'Enter' || ev.key === ' ') {
+                  if (ev.key === 'Enter') {
                     ev.preventDefault()
                     onOpen(n.id)
+                  } else if (ev.key === ' ') {
+                    ev.preventDefault()
+                    if (onSelect) onSelect(picked ? null : n.id)
+                    else onOpen(n.id)
                   } else if (onPersonMenu && (ev.key === 'ContextMenu' || (ev.shiftKey && ev.key === 'F10'))) {
                     ev.preventDefault()
                     onPersonMenu(n.id, ev.currentTarget)
@@ -420,8 +448,10 @@ export default function FamilyTree({
                   height={CH}
                   rx={16}
                   fill={cardFill}
-                  stroke={hit ? '#fdd663' : hot ? theme.palette.primary.main : cardStroke}
-                  strokeWidth={hit || hot ? 2.5 : 1}
+                  stroke={
+                    picked ? theme.palette.primary.main : hit ? '#fdd663' : hot ? theme.palette.primary.light : cardStroke
+                  }
+                  strokeWidth={picked ? 4 : hit || hot ? 2.5 : 1}
                   filter="url(#ft-shadow)"
                 />
                 <circle cx={p.x} cy={avCy} r={AV / 2} fill={dark ? '#3c4043' : '#dadce0'} />

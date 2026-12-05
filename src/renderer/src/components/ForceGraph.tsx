@@ -23,6 +23,10 @@ interface Props {
   edgeColor?: (label: string) => string
   /** People to ring (e.g. search matches). */
   highlight?: Set<number>
+  /** person whose connections are pinned as highlighted (single click) */
+  selectedId?: number | null
+  /** single click selects / deselects (null = clear); double click opens */
+  onSelect?: (id: number | null) => void
   /** Bump this to recenter the view (reset pan/zoom) and re-settle the layout. */
   resetSignal?: number
   /** 'force' = physics graph; 'tree' = layered generations (parent above child). */
@@ -130,6 +134,8 @@ export default function ForceGraph({
   onOpen,
   edgeColor,
   highlight,
+  selectedId = null,
+  onSelect,
   resetSignal = 0,
   layout = 'force'
 }: Props): JSX.Element {
@@ -331,8 +337,17 @@ export default function ForceGraph({
     }
     panning.current = null
   }
+  // where a background press started, to tell a click (clear) from a pan
+  const bgDown = useRef<{ x: number; y: number } | null>(null)
   const onBgDown = (e: React.PointerEvent): void => {
     panning.current = { x: e.clientX - pan.x, y: e.clientY - pan.y }
+    bgDown.current = { x: e.clientX, y: e.clientY }
+  }
+  const onSvgUp = (e: React.PointerEvent): void => {
+    const d = bgDown.current
+    bgDown.current = null
+    if (d && Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < 4) onSelect?.(null)
+    endDrag()
   }
   const onWheel = (e: React.WheelEvent): void => {
     const factor = e.deltaY < 0 ? 1.12 : 0.89
@@ -354,7 +369,9 @@ export default function ForceGraph({
     })
     return s
   }
-  const active = hover !== null ? neighbors(hover) : null
+  // the pinned selection (single click) wins over a passing hover
+  const focusId = selectedId ?? hover
+  const active = focusId !== null ? neighbors(focusId) : null
   const dim = (id: number): number => (active && !active.has(id) ? 0.15 : 1)
   const edgeDim = (e: GEdge): number =>
     active && !(active.has(e.a) && active.has(e.b)) ? 0.08 : 1
@@ -368,7 +385,7 @@ export default function ForceGraph({
       style={{ width: '100%', height: H, display: 'block', touchAction: 'none', cursor: panning.current ? 'grabbing' : 'grab' }}
       onPointerDown={onBgDown}
       onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
+      onPointerUp={onSvgUp}
       onPointerLeave={endDrag}
       onWheel={onWheel}
     >
@@ -436,7 +453,14 @@ export default function ForceGraph({
               style={{ cursor: 'pointer' }}
               onPointerDown={(e) => onNodeDown(e, n.id)}
               onPointerUp={() => {
-                if (!dragged.current) onOpen(n.id)
+                if (dragged.current) return
+                // single click: highlight connections (again to clear)
+                if (onSelect) onSelect(selectedId === n.id ? null : n.id)
+                else onOpen(n.id)
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation()
+                onOpen(n.id)
               }}
               onPointerEnter={() => setHover(n.id)}
               onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
@@ -459,8 +483,10 @@ export default function ForceGraph({
                 cy={p.y}
                 r={r}
                 fill="none"
-                stroke={hover === n.id ? '#8ab4f8' : highlight?.has(n.id) ? '#fdd663' : '#ffffff'}
-                strokeWidth={hover === n.id || highlight?.has(n.id) ? 3.5 : 2}
+                stroke={
+                  selectedId === n.id ? '#1a73e8' : hover === n.id ? '#8ab4f8' : highlight?.has(n.id) ? '#fdd663' : '#ffffff'
+                }
+                strokeWidth={selectedId === n.id ? 5 : hover === n.id || highlight?.has(n.id) ? 3.5 : 2}
               />
               <text
                 x={p.x}
