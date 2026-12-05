@@ -161,7 +161,8 @@ export default function FamilyTree({
     const b = layout.bounds
     const pad = 50
     // room above the top row for same-row arcs, and for the overlay toolbar
-    const top = (showOthers && layout.others.length ? ARC_MAX : 0) + 50
+    // + room for the term pills above the top row
+    const top = (showOthers && layout.others.length ? ARC_MAX : 0) + 50 + (tagOf ? 24 : 0)
     const minY = b.minY - top
     // the legend overlays the bottom of the canvas: fit into the space above
     // it, in screen pixels (independent of the zoom level)
@@ -176,7 +177,7 @@ export default function FamilyTree({
       tx: width / 2 - ((b.minX + b.maxX) / 2) * k,
       ty: usableH / 2 - ((minY + maxY) / 2) * k
     })
-  }, [layout, width, height, showOthers])
+  }, [layout, width, height, showOthers, tagOf])
 
   // Auto-fit on first display, on resize and on Recenter. Not on every data
   // change: adding or deleting a relationship must not throw away the user's
@@ -557,12 +558,12 @@ export default function FamilyTree({
                       x={p.x}
                       y={p.y + CH / 2 - 13}
                       textAnchor="middle"
-                      fontSize={12}
+                      fontSize={sub && sub.length > 18 ? 10.5 : 12}
                       fontWeight={sub ? 600 : 400}
                       fill={sub ? theme.palette.primary.main : theme.palette.text.secondary}
                     >
                       {sub
-                        ? sub.length > 20 ? `${sub.slice(0, 19)}…` : sub
+                        ? sub.length > 25 ? `${sub.slice(0, 24)}…` : sub
                         : (n.photo_count ?? 0) === 1 ? '1 photo' : `${n.photo_count ?? 0} photos`}
                     </text>
                   )
