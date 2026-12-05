@@ -211,9 +211,9 @@ function pathText(hops: Hop[], people: Map<number, KinPerson>): string {
 }
 
 const PARENT = (g: Gender | null): Term =>
-  byGender(g, t('father', 'அப்பா', 'Appa'), t('mother', 'அம்மா', 'Amma'), t('parent', 'பெற்றோர்', 'Petror'))
+  byGender(g, t('father', 'அப்பா', 'Appa'), t('mother', 'அம்மா', 'Amma'), t('father / mother', 'அப்பா / அம்மா', 'Appa / Amma'))
 const CHILD = (g: Gender | null): Term =>
-  byGender(g, t('son', 'மகன்', 'Magan'), t('daughter', 'மகள்', 'Magal'), t('child', 'குழந்தை', 'Kuzhandhai'))
+  byGender(g, t('son', 'மகன்', 'Magan'), t('daughter', 'மகள்', 'Magal'), t('son / daughter', 'மகன் / மகள்', 'Magan / Magal'))
 const NEPHEW = (g: Gender | null): Term =>
   byGender(g, t('nephew', 'மருமகன்', 'Marumagan'), t('niece', 'மருமகள்', 'Marumagal'), t('nephew / niece', 'மருமகன் / மருமகள்', 'Marumagan / Marumagal'))
 
@@ -226,7 +226,10 @@ function siblingTerm(sib: KinPerson | undefined, ego: KinPerson | undefined, en 
     return pick(o, t(`${pre || 'elder '}brother`.trim(), 'அண்ணன்', 'Annan'), t(`${pre || 'younger '}brother`.trim(), 'தம்பி', 'Thambi'), `${pre}brother`)
   if (g === 'female')
     return pick(o, t(`${pre || 'elder '}sister`.trim(), 'அக்கா', 'Akka'), t(`${pre || 'younger '}sister`.trim(), 'தங்கை', 'Thangai'), `${pre}sister`)
-  return t(`${pre}sibling`, 'உடன்பிறப்பு', 'Udanpirappu')
+  const o2 = older(sib, ego)
+  if (o2 === true) return t(`${pre || 'elder '}brother / sister`.trim(), 'அண்ணன் / அக்கா', 'Annan / Akka')
+  if (o2 === false) return t(`${pre || 'younger '}brother / sister`.trim(), 'தம்பி / தங்கை', 'Thambi / Thangai')
+  return t(`${pre}brother / sister`.trim(), 'உடன்பிறப்பு', 'Udanpirappu')
 }
 
 /** Father's/mother's sibling, by side and by age relative to that parent. */
@@ -242,7 +245,7 @@ function uncleAunt(parent: KinPerson | undefined, u: KinPerson | undefined): Ter
     if (ug === 'male') return t('uncle', 'மாமா', 'Mama')
     if (ug === 'female') return pick(o, t('aunt', 'பெரியம்மா', 'Periyamma'), t('aunt', 'சித்தி', 'Chithi'), 'aunt')
   }
-  return byGender(ug, t('uncle', 'மாமா', 'Mama'), t('aunt', 'அத்தை', 'Athai'), t('uncle / aunt', 'உறவினர்', 'Uravinar'))
+  return byGender(ug, t('uncle', 'மாமா', 'Mama'), t('aunt', 'அத்தை', 'Athai'), t('uncle / aunt', 'மாமா / அத்தை', 'Mama / Athai'))
 }
 
 /** The spouse of an uncle/aunt takes the paired term. */
@@ -278,17 +281,17 @@ function termFor(
     case 'C':
       return G('children', CHILD(g))
     case 'S':
-      return G('spouse', byGender(g, t('husband', 'கணவர்', 'Kanavar'), t('wife', 'மனைவி', 'Manaivi'), t('spouse', 'துணை', 'Thunai')))
+      return G('spouse', byGender(g, t('husband', 'கணவர்', 'Kanavar'), t('wife', 'மனைவி', 'Manaivi'), t('husband / wife', 'கணவர் / மனைவி', 'Kanavar / Manaivi')))
     case 'B':
       return G('siblings', siblingTerm(target, ego))
     case 'PP': {
-      const x = byGender(g, t('grandfather', 'தாத்தா', 'Thatha'), t('grandmother', 'பாட்டி', 'Paati'), t('grandparent', 'தாத்தா / பாட்டி', 'Thatha / Paati'))
+      const x = byGender(g, t('grandfather', 'தாத்தா', 'Thatha'), t('grandmother', 'பாட்டி', 'Paati'), t('grandfather / grandmother', 'தாத்தா / பாட்டி', 'Thatha / Paati'))
       return G('grandparents', { ...x, en: x.en + side() })
     }
     case 'PPP':
       return G('grandparents', byGender(g, t('great-grandfather', 'கொள்ளுத் தாத்தா', 'Kollu thatha'), t('great-grandmother', 'கொள்ளுப் பாட்டி', 'Kollu paati'), t('great-grandparent', 'கொள்ளுத் தாத்தா / பாட்டி', 'Kollu thatha / paati')))
     case 'CC':
-      return G('grandchildren', byGender(g, t('grandson', 'பேரன்', 'Peran'), t('granddaughter', 'பேத்தி', 'Pethi'), t('grandchild', 'பேரன் / பேத்தி', 'Peran / Pethi')))
+      return G('grandchildren', byGender(g, t('grandson', 'பேரன்', 'Peran'), t('granddaughter', 'பேத்தி', 'Pethi'), t('grandson / granddaughter', 'பேரன் / பேத்தி', 'Peran / Pethi')))
     case 'CCC':
       return G('grandchildren', byGender(g, t('great-grandson', 'கொள்ளுப் பேரன்', 'Kollu peran'), t('great-granddaughter', 'கொள்ளுப் பேத்தி', 'Kollu pethi'), t('great-grandchild', 'கொள்ளுப் பேரன் / பேத்தி', 'Kollu peran / pethi')))
     case 'PB': {
@@ -300,8 +303,27 @@ function termFor(
       const x = SPOUSE_OF[u.taLatin] ?? byGender(g, t('uncle', 'மாமா', 'Mama'), t('aunt', 'அத்தை', 'Athai'), t('uncle / aunt', 'உறவினர்', 'Uravinar'))
       return G('extended', { ...x, en: `${x.en} (by marriage)${side()}` })
     }
-    case 'PPB':
-      return G('extended', byGender(g, t('great-uncle', 'தாத்தா', 'Thatha'), t('great-aunt', 'பாட்டி', 'Paati'), t('great-uncle / aunt', 'தாத்தா / பாட்டி', 'Thatha / Paati')))
+    case 'PPB': {
+      // grandparent's brother/sister: Periya (elder) / Chinna (younger) thatha-paati
+      const o = older(target, at(1))
+      const x =
+        g === 'male'
+          ? pick(o, t('great-uncle', 'பெரிய தாத்தா', 'Periya thatha'), t('great-uncle', 'சின்ன தாத்தா', 'Chinna thatha'), 'great-uncle')
+          : g === 'female'
+            ? pick(o, t('great-aunt', 'பெரிய பாட்டி', 'Periya paati'), t('great-aunt', 'சின்ன பாட்டி', 'Chinna paati'), 'great-aunt')
+            : t('great-uncle / great-aunt', 'தாத்தா / பாட்டி', 'Thatha / Paati')
+      return G('extended', { ...x, en: x.en + side() })
+    }
+    case 'PPBS': {
+      const o = older(at(2), at(1))
+      const x =
+        g === 'male'
+          ? pick(o, t('great-uncle (by marriage)', 'பெரிய தாத்தா', 'Periya thatha'), t('great-uncle (by marriage)', 'சின்ன தாத்தா', 'Chinna thatha'), 'great-uncle (by marriage)')
+          : g === 'female'
+            ? pick(o, t('great-aunt (by marriage)', 'பெரிய பாட்டி', 'Periya paati'), t('great-aunt (by marriage)', 'சின்ன பாட்டி', 'Chinna paati'), 'great-aunt (by marriage)')
+            : t('great-uncle / great-aunt', 'தாத்தா / பாட்டி', 'Thatha / Paati')
+      return G('extended', { ...x, en: x.en + side() })
+    }
     case 'PBC': {
       const pg = genderOf(at(0))
       const ug = genderOf(at(1))
@@ -336,11 +358,11 @@ function termFor(
     case 'BCC':
       return G('extended', byGender(g, t('grandnephew', 'பேரன்', 'Peran'), t('grandniece', 'பேத்தி', 'Pethi'), t('grandnephew / niece', 'பேரன் / பேத்தி', 'Peran / Pethi')))
     case 'SP':
-      return G('inlaws', byGender(g, t('father-in-law', 'மாமனார்', 'Mamanar'), t('mother-in-law', 'மாமியார்', 'Mamiyar'), t('parent-in-law', 'மாமனார் / மாமியார்', 'Mamanar / Mamiyar')))
+      return G('inlaws', byGender(g, t('father-in-law', 'மாமனார்', 'Mamanar'), t('mother-in-law', 'மாமியார்', 'Mamiyar'), t('father-in-law / mother-in-law', 'மாமனார் / மாமியார்', 'Mamanar / Mamiyar')))
     case 'SPP':
       return G('inlaws', byGender(g, t('grandfather-in-law', 'தாத்தா', 'Thatha'), t('grandmother-in-law', 'பாட்டி', 'Paati'), t('grandparent-in-law', 'தாத்தா / பாட்டி', 'Thatha / Paati')))
     case 'CS':
-      return G('inlaws', byGender(g, t('son-in-law', 'மருமகன்', 'Marumagan'), t('daughter-in-law', 'மருமகள்', 'Marumagal'), t('child-in-law', 'மருமகன் / மருமகள்', 'Marumagan / Marumagal')))
+      return G('inlaws', byGender(g, t('son-in-law', 'மருமகன்', 'Marumagan'), t('daughter-in-law', 'மருமகள்', 'Marumagal'), t('son-in-law / daughter-in-law', 'மருமகன் / மருமகள்', 'Marumagan / Marumagal')))
     case 'CSP':
       return G('inlaws', t('co-parent-in-law', 'சம்பந்தி', 'Sambandhi'))
     case 'BS': {
@@ -350,7 +372,7 @@ function termFor(
       const o = older(sib, ego)
       if (sg === 'male') return G('inlaws', pick(o, t('sister-in-law', 'அண்ணி', 'Anni'), t('sister-in-law', 'தம்பி மனைவி', 'Thambi manaivi'), 'sister-in-law'))
       if (sg === 'female') return G('inlaws', pick(o, t('brother-in-law', 'அத்தான்', 'Athan'), t('brother-in-law', 'மாப்பிள்ளை', 'Mappillai'), 'brother-in-law'))
-      return G('inlaws', byGender(g, t('brother-in-law', 'மைத்துனர்', 'Maithunar'), t('sister-in-law', 'அண்ணி', 'Anni'), t('sibling-in-law', 'உறவினர்', 'Uravinar')))
+      return G('inlaws', byGender(g, t('brother-in-law', 'மைத்துனர்', 'Maithunar'), t('sister-in-law', 'அண்ணி', 'Anni'), t('brother-in-law / sister-in-law', 'மைத்துனர் / அண்ணி', 'Maithunar / Anni')))
     }
     case 'SB': {
       // spouse's sibling
@@ -365,7 +387,7 @@ function termFor(
         if (g === 'female') return G('inlaws', t('sister-in-law', 'நாத்தனார்', 'Nathanar'))
         if (g === 'male') return G('inlaws', pick(o, t('brother-in-law', 'மைத்துனர்', 'Maithunar'), t('brother-in-law', 'கொழுந்தன்', 'Kozhundhan'), 'brother-in-law'))
       }
-      return G('inlaws', byGender(g, t('brother-in-law', 'மைத்துனர்', 'Maithunar'), t('sister-in-law', 'நாத்தனார்', 'Nathanar'), t('sibling-in-law', 'உறவினர்', 'Uravinar')))
+      return G('inlaws', byGender(g, t('brother-in-law', 'மைத்துனர்', 'Maithunar'), t('sister-in-law', 'நாத்தனார்', 'Nathanar'), t('brother-in-law / sister-in-law', 'மைத்துனர் / நாத்தனார்', 'Maithunar / Nathanar')))
     }
     case 'SBS': {
       // spouse's sibling's spouse: wife's sister's husband / husband's brother's wife
@@ -382,9 +404,34 @@ function termFor(
   return G('extended', t('relative', 'உறவினர்', 'Uravinar'))
 }
 
+/**
+ * Gender to use for terms: the one set on the person, else the opposite of a
+ * spouse whose gender is set. Returns the guesses separately so the UI can
+ * ask to confirm them.
+ */
+export function guessGenders(people: KinPerson[], edges: KinEdge[]): Map<number, Gender> {
+  const set = new Map<number, Gender>()
+  for (const p of people) {
+    const g = genderOf(p)
+    if (g) set.set(p.id, g)
+  }
+  const guess = new Map<number, Gender>()
+  for (const e of edges) {
+    if (e.kind !== 'spouse') continue
+    for (const [x, y] of [[e.a, e.b], [e.b, e.a]]) {
+      const gy = set.get(y)
+      if (!set.has(x) && gy && !guess.has(x)) guess.set(x, gy === 'male' ? 'female' : 'male')
+    }
+  }
+  return guess
+}
+
 /** Everyone in `focus`'s family with their relationship to `focus`. */
 export function kinshipFrom(focus: number, people: KinPerson[], edges: KinEdge[]): Map<number, Kin> {
-  const byId = new Map(people.map((p) => [p.id, p]))
+  const guessed = guessGenders(people, edges)
+  const byId = new Map(
+    people.map((p) => [p.id, guessed.has(p.id) ? { ...p, gender: guessed.get(p.id)! } : p])
+  )
   const ego = byId.get(focus)
   const out = new Map<number, Kin>()
   kinPaths(focus, edges).forEach((hops, id) => {
