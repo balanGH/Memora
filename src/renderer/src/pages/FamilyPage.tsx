@@ -25,6 +25,7 @@ import {
   Typography
 } from '@mui/material'
 import FamilyRestroomIcon from '@mui/icons-material/FamilyRestroom'
+import HubIcon from '@mui/icons-material/Hub'
 import FitScreenIcon from '@mui/icons-material/FitScreen'
 import FullscreenIcon from '@mui/icons-material/Fullscreen'
 import FullscreenExitIcon from '@mui/icons-material/FullscreenExit'
@@ -413,6 +414,11 @@ export default function FamilyPage(): JSX.Element {
           />
         </Tooltip>
         <Box sx={{ flex: 1 }} />
+        <Tooltip describeChild title="Everyone: friends, colleagues and family in one graph">
+          <Button startIcon={<HubIcon />} onClick={() => navigate('/relations')}>
+            People graph
+          </Button>
+        </Tooltip>
         {focus !== null && (
           <Button startIcon={<EditIcon />} onClick={() => setEditing(focus)}>
             Edit {focusName}
