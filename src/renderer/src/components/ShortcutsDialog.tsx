@@ -16,6 +16,7 @@ const SECTIONS: { title: string; keys: [string, string][] }[] = [
     title: 'Anywhere',
     keys: [
       ['Ctrl+K  or  /', 'Focus search'],
+      ['Ctrl+B', 'Collapse / expand the sidebar'],
       ['?', 'Show this list']
     ]
   },
