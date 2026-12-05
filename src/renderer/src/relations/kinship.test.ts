@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RelationKind } from '../api/types'
-import { cleanupSuggestions, kinshipFrom, reduceHops, type KinEdge, type KinPerson } from './kinship'
+import { cleanupSuggestions, guessGenders, kinshipFrom, reduceHops, type KinEdge, type KinPerson } from './kinship'
 
 let nextEdge = 1
 const e = (a: number, b: number, kind: RelationKind): KinEdge & { label: string } => ({
@@ -154,12 +154,20 @@ describe('unknown gender or age gives both options instead of guessing', () => {
     expect(k.get(3)!.en).toBe('sister')
     expect(k.get(3)!.taLatin).toBe('Akka / Thangai')
   })
-  it('no gender at all', () => {
-    const ps = [P(1, 'Me'), P(2, 'X'), P(3, 'Y')]
-    const k = kinshipFrom(1, ps, [e(2, 1, 'parent'), e(2, 3, 'parent')])
-    expect(k.get(2)!.en).toBe('parent')
-    expect(k.get(3)!.en).toBe('sibling')
+  it('no gender at all: both options, never a vague "parent-in-law"', () => {
+    const ps = [P(1, 'Me'), P(2, 'X'), P(3, 'Y'), P(4, 'W'), P(5, 'WDad')]
+    const k = kinshipFrom(1, ps, [e(2, 1, 'parent'), e(2, 3, 'parent'), e(1, 4, 'spouse'), e(5, 4, 'parent')])
+    expect(k.get(2)!.en).toBe('father / mother')
+    expect(k.get(3)!.en).toBe('brother / sister')
     expect(k.get(3)!.taLatin).toBe('Udanpirappu')
+    expect(k.get(4)!.en).toBe('husband / wife')
+    expect(k.get(5)!.en).toBe('father-in-law / mother-in-law')
+    expect(k.get(5)!.taLatin).toBe('Mamanar / Mamiyar')
+  })
+  it('age known, gender not: elder / younger still shown', () => {
+    const ps = [P(1, 'Me', undefined, 1990), P(2, 'Dad'), P(3, 'Y', undefined, 1994)]
+    const k = kinshipFrom(1, ps, [e(2, 1, 'parent'), e(2, 3, 'parent')])
+    expect(k.get(3)!.taLatin).toBe('Thambi / Thangai')
   })
 })
 
@@ -181,5 +189,47 @@ describe('cleanupSuggestions', () => {
     expect(s).toHaveLength(1)
     expect(s[0]).toMatchObject({ edgeId: rel.id, fix: 'sibling', stored: 'relative' })
     expect(s[0].kin.en).toBe('sister')
+  })
+})
+
+describe('gender guessed from a spouse', () => {
+  it('wife set as female makes the husband male (and his parents in-laws for her)', () => {
+    // Dad - Mom spouses, only Mom's gender set
+    const ps = [P(1, 'Me', 'male', 1990), P(2, 'Dad', undefined, 1960), P(3, 'Mom', 'female', 1965), P(4, 'Wife', 'female')]
+    const es = [e(2, 1, 'parent'), e(3, 1, 'parent'), e(2, 3, 'spouse'), e(1, 4, 'spouse')]
+    expect(guessGenders(ps, es)).toEqual(new Map([[2, 'male']]))
+    const k = kinshipFrom(4, ps, es)
+    expect(k.get(2)!.en).toBe('father-in-law')
+    expect(k.get(3)!.en).toBe('mother-in-law')
+    expect(k.get(3)!.taLatin).toBe('Mamiyar')
+  })
+})
+
+describe("grandparents and grandma's sister", () => {
+  // Me, Dad, Mom, Grandpa + Grandma (dad's parents),
+  // MomsMom (mom's mom), GreatAunt (MomsMom's younger sister)
+  const ps = [
+    P(1, 'Me', 'male', 1990), P(2, 'Dad', 'male', 1960), P(3, 'Mom', 'female', 1965),
+    P(4, 'Grandpa', 'male'), P(5, 'Grandma', 'female'), P(6, 'MomsMom', 'female', 1935),
+    P(7, 'GreatAunt', 'female', 1940), P(8, 'Sister', 'female', 1994)
+  ]
+  const es = [
+    e(2, 1, 'parent'), e(3, 1, 'parent'), e(2, 8, 'parent'), e(3, 8, 'parent'), e(2, 3, 'spouse'),
+    e(4, 2, 'parent'), e(5, 2, 'parent'), e(4, 5, 'spouse'),
+    e(6, 3, 'parent'), e(6, 7, 'sibling')
+  ]
+  const k = kinshipFrom(1, ps, es)
+  it('Thatha / Paati on each side', () => {
+    expect(`${k.get(4)!.en} | ${k.get(4)!.taLatin}`).toBe('grandfather (father’s side) | Thatha')
+    expect(`${k.get(5)!.en} | ${k.get(5)!.taLatin}`).toBe('grandmother (father’s side) | Paati')
+    expect(`${k.get(6)!.en} | ${k.get(6)!.taLatin}`).toBe('grandmother (mother’s side) | Paati')
+  })
+  it("grandma's younger sister is Chinna paati for Me, Chithi for Mom", () => {
+    expect(`${k.get(7)!.en} | ${k.get(7)!.taLatin}`).toBe('great-aunt (mother’s side) | Chinna paati')
+    expect(k.get(7)!.path).toBe("mother's mother's sister")
+    expect(kinshipFrom(3, ps, es).get(7)!.taLatin).toBe('Chithi')
+  })
+  it('the sister is younger sister through both parents', () => {
+    expect(k.get(8)!.taLatin).toBe('Thangai')
   })
 })
