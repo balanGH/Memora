@@ -37,7 +37,9 @@ import DeleteIcon from '@mui/icons-material/Delete'
 import EditIcon from '@mui/icons-material/Edit'
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh'
-import CenterFocusStrongIcon from '@mui/icons-material/CenterFocusStrong'
+import FitScreenIcon from '@mui/icons-material/FitScreen'
+import FullscreenIcon from '@mui/icons-material/Fullscreen'
+import FullscreenExitIcon from '@mui/icons-material/FullscreenExit'
 import FamilyRestroomIcon from '@mui/icons-material/FamilyRestroom'
 import SearchIcon from '@mui/icons-material/Search'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
@@ -149,6 +151,43 @@ export default function RelationsPage(): JSX.Element {
 
   // graph view
   const [resetSignal, setResetSignal] = useState(0)
+  // Full screen: the graph covers the window (and the screen, when allowed).
+  // Dialogs and menus still work because they render above it.
+  const [full, setFull] = useState(false)
+  const [winH, setWinH] = useState(() => window.innerHeight)
+  useEffect(() => {
+    const onResize = (): void => setWinH(window.innerHeight)
+    const onFs = (): void => {
+      if (!document.fullscreenElement) setFull(false)
+    }
+    window.addEventListener('resize', onResize)
+    document.addEventListener('fullscreenchange', onFs)
+    return () => {
+      window.removeEventListener('resize', onResize)
+      document.removeEventListener('fullscreenchange', onFs)
+    }
+  }, [])
+  const toggleFull = useCallback(() => {
+    if (full) {
+      setFull(false)
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    } else {
+      setFull(true)
+      document.documentElement.requestFullscreen?.().catch(() => {})
+    }
+  }, [full])
+  useEffect(() => {
+    if (!full) return
+    // Esc leaves full screen (Electron doesn't do it for page full screen),
+    // but not while a dialog or menu is open: there Esc closes that first.
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || document.querySelector('.MuiModal-root')) return
+      setFull(false)
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [full])
   const [graphMode, setGraphMode] = useState<'force' | 'tree'>('tree')
   // person whose connections are pinned as highlighted (single click in the
   // graph); shared by both views so switching keeps the highlight
@@ -788,12 +827,20 @@ export default function RelationsPage(): JSX.Element {
           )}
 
           <Box
+            data-testid="relation-graph"
             sx={{
               border: (t) => `1px solid ${t.palette.divider}`,
               borderRadius: 3,
               overflow: 'hidden',
               position: 'relative',
-              bgcolor: (t) => (t.palette.mode === 'dark' ? '#15171c' : '#fafafa')
+              bgcolor: (t) => (t.palette.mode === 'dark' ? '#15171c' : '#fafafa'),
+              ...(full && {
+                position: 'fixed',
+                inset: 0,
+                zIndex: (t) => t.zIndex.drawer + 1, // below dialogs and menus
+                border: 'none',
+                borderRadius: 0
+              })
             }}
           >
             {view.edges.length === 0 ? (
@@ -811,6 +858,7 @@ export default function RelationsPage(): JSX.Element {
                   highlight={highlight}
                   showOthers={showOthers}
                   resetSignal={resetSignal}
+                  height={full ? winH : undefined}
                   onPersonMenu={(id, anchor) => setPersonMenu({ id, anchor })}
                   onEditEdge={(id) => {
                     const edge = graph.edges.find((x) => x.id === id)
@@ -826,6 +874,7 @@ export default function RelationsPage(): JSX.Element {
                   onOpen={(id) => navigate(`/people/${id}`)}
                   highlight={highlight}
                   resetSignal={resetSignal}
+                  height={full ? winH : undefined}
                   layout="force"
                   selectedId={selectedId}
                   onSelect={setSelectedId}
@@ -845,7 +894,7 @@ export default function RelationsPage(): JSX.Element {
                 sx={{
                   position: 'absolute',
                   top: 12,
-                  right: 64,
+                  right: 112,
                   zIndex: 1,
                   boxShadow: 3,
                   maxWidth: { xs: 'calc(100% - 80px)', md: 'calc(100% - 520px)' }
@@ -892,22 +941,27 @@ export default function RelationsPage(): JSX.Element {
                 />
               )}
             </Stack>
-            <Tooltip title="Recenter graph">
-              <IconButton
-                aria-label="Recenter graph"
-                onClick={() => setResetSignal((n) => n + 1)}
-                sx={{
-                  position: 'absolute',
-                  top: 10,
-                  right: 10,
-                  bgcolor: 'background.paper',
-                  boxShadow: 3,
-                  '&:hover': { bgcolor: 'background.paper' }
-                }}
-              >
-                <CenterFocusStrongIcon />
-              </IconButton>
-            </Tooltip>
+            <Stack direction="row" spacing={1} sx={{ position: 'absolute', top: 10, right: 10 }}>
+              <Tooltip title="Fit to screen">
+                <IconButton
+                  aria-label="Fit to screen"
+                  onClick={() => setResetSignal((n) => n + 1)}
+                  sx={{ bgcolor: 'background.paper', boxShadow: 3, '&:hover': { bgcolor: 'background.paper' } }}
+                >
+                  <FitScreenIcon />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title={full ? 'Exit full screen (Esc)' : 'Full screen'}>
+                <IconButton
+                  aria-label={full ? 'Exit full screen' : 'Full screen'}
+                  aria-pressed={full}
+                  onClick={toggleFull}
+                  sx={{ bgcolor: 'background.paper', boxShadow: 3, '&:hover': { bgcolor: 'background.paper' } }}
+                >
+                  {full ? <FullscreenExitIcon /> : <FullscreenIcon />}
+                </IconButton>
+              </Tooltip>
+            </Stack>
             <Box
               sx={{
                 position: 'absolute',

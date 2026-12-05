@@ -31,6 +31,8 @@ interface Props {
   resetSignal?: number
   /** 'force' = physics graph; 'tree' = layered generations (parent above child). */
   layout?: 'force' | 'tree'
+  /** on-screen height in px (default: the native 620) */
+  height?: number
 }
 
 /** Layered tree layout: directed (parent->child) edges set generations; nodes
@@ -137,7 +139,8 @@ export default function ForceGraph({
   selectedId = null,
   onSelect,
   resetSignal = 0,
-  layout = 'force'
+  layout = 'force',
+  height
 }: Props): JSX.Element {
   const svgRef = useRef<SVGSVGElement>(null)
   const pos = useRef<Map<number, P>>(new Map())
@@ -297,11 +300,21 @@ export default function ForceGraph({
   }, [resetSignal])
 
   // ---- coordinate helpers -------------------------------------------------
+  // The SVG letterboxes (preserveAspectRatio meet) when its box isn't 900x620,
+  // so map pointer positions through the real screen transform.
+  const toView = (clientX: number, clientY: number): { x: number; y: number } => {
+    const svg = svgRef.current!
+    const m = svg.getScreenCTM()
+    if (m) {
+      const pt = new DOMPoint(clientX, clientY).matrixTransform(m.inverse())
+      return { x: pt.x, y: pt.y }
+    }
+    const rect = svg.getBoundingClientRect()
+    return { x: ((clientX - rect.left) / rect.width) * W, y: ((clientY - rect.top) / rect.height) * H }
+  }
   const toGraph = (clientX: number, clientY: number): { x: number; y: number } => {
-    const rect = svgRef.current!.getBoundingClientRect()
-    const sx = ((clientX - rect.left) / rect.width) * W
-    const sy = ((clientY - rect.top) / rect.height) * H
-    return { x: (sx - W / 2 - pan.x) / zoom, y: (sy - H / 2 - pan.y) / zoom }
+    const v = toView(clientX, clientY)
+    return { x: (v.x - W / 2 - pan.x) / zoom, y: (v.y - H / 2 - pan.y) / zoom }
   }
 
   // ---- interactions -------------------------------------------------------
@@ -352,9 +365,9 @@ export default function ForceGraph({
   const onWheel = (e: React.WheelEvent): void => {
     const factor = e.deltaY < 0 ? 1.12 : 0.89
     const next = Math.min(Math.max(zoom * factor, 0.3), 3)
-    const rect = svgRef.current!.getBoundingClientRect()
-    const cx = ((e.clientX - rect.left) / rect.width) * W - W / 2
-    const cy = ((e.clientY - rect.top) / rect.height) * H - H / 2
+    const v = toView(e.clientX, e.clientY)
+    const cx = v.x - W / 2
+    const cy = v.y - H / 2
     const gx = (cx - pan.x) / zoom
     const gy = (cy - pan.y) / zoom
     setPan({ x: cx - gx * next, y: cy - gy * next })
@@ -382,7 +395,7 @@ export default function ForceGraph({
     <svg
       ref={svgRef}
       viewBox={`0 0 ${W} ${H}`}
-      style={{ width: '100%', height: H, display: 'block', touchAction: 'none', cursor: panning.current ? 'grabbing' : 'grab' }}
+      style={{ width: '100%', height: height ?? H, display: 'block', touchAction: 'none', cursor: panning.current ? 'grabbing' : 'grab' }}
       onPointerDown={onBgDown}
       onPointerMove={onPointerMove}
       onPointerUp={onSvgUp}
