@@ -588,6 +588,15 @@ def put_person_details(person_id: int, body: PersonDetailsIn) -> dict:
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.get("/api/people/{person_id}/estimates")
+def get_person_estimates(person_id: int) -> dict:
+    """Gender / birth-year hints from the face model's per-photo guesses."""
+    est = repository.person_estimates(person_id)
+    if est is None:
+        raise HTTPException(status_code=404, detail="Person not found")
+    return est
+
+
 @app.post("/api/people/{person_id}/hide")
 def post_hide_person(person_id: int, body: HideIn) -> dict:
     repository.set_person_hidden(person_id, body.hidden)
