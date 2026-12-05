@@ -45,7 +45,8 @@ No cloud, no telemetry, no tracking.
 ## Prerequisites
 
 - **Node.js** 18+ and npm
-- **Python** 3.10+ on your `PATH`
+- **Python** 3.10+ (**3.12 recommended**; real face recognition needs 3.10–3.13).
+  The setup script picks a supported interpreter automatically when several are installed.
 
 ## Setup
 
@@ -249,10 +250,16 @@ GPU is present but unused. `GET /api/system` returns the same data. To force a d
 $env:MEMORA_DEVICE = "cpu"   # or cuda | directml | coreml | auto (default)
 ```
 
-> **Python version note:** InsightFace and onnxruntime ship prebuilt wheels for
-> **Python 3.10–3.12** (3.13 partial). On very new interpreters (3.14) `pip install
-> insightface` may try to compile from source and fail. If that happens, create the
-> backend venv with a **Python 3.11/3.12** interpreter and reinstall.
+> **Python version note:** onnxruntime only ships packages for **Python 3.10–3.13**
+> (newer interpreters fail with `No matching distribution found for onnxruntime-…`).
+> The script prefers 3.12 → 3.11 → 3.13 → 3.10. If your existing venv uses another
+> version it stops and tells you to rebuild it:
+> `npm run backend:install-ai -- --recreate` (the venv only holds installed packages).
+>
+> **Close Memora first.** A running backend keeps onnxruntime's DLLs loaded; the
+> script refuses to run rather than leave a half-replaced install. It also makes sure
+> only the onnxruntime build for your GPU is installed (InsightFace otherwise pulls in
+> the CPU build, which silently replaces the GPU one) and verifies the GPU provider.
 
 ### 2. Reset previous stub results
 
