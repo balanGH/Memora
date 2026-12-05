@@ -50,9 +50,6 @@ const INVISIBLE_STYLE: L.CircleMarkerOptions = {
   opacity: 0,
   fillOpacity: 0
 }
-// Light and dark use the same tiles (dark is a CSS filter), so one URL: a
-// theme switch must not reload every tile.
-const TILE_URL = tileUrlTemplate('light')
 const STRIP_H = 132
 
 function dateLabel(taken: string | null): string {
@@ -101,7 +98,10 @@ export default function PlacesPage(): JSX.Element {
     // Tiles come from the local caching proxy — downloaded once, then served
     // from disk (works offline on revisit). Blank tile shown when uncached +
     // offline, instead of a broken image.
-    L.tileLayer(TILE_URL, {
+    // Light and dark use the same tiles (dark is a CSS filter), so one URL: a
+    // theme switch must not reload every tile. Built here, not at module load:
+    // this module is imported before the backend port is known.
+    L.tileLayer(tileUrlTemplate('light'), {
       maxZoom: 20,
       maxNativeZoom: 19,
       attribution:
