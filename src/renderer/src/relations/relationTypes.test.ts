@@ -12,7 +12,10 @@ import {
   edgeToDraft,
   filterGraph,
   matchingIds,
+  pathSteps,
   relationPhrase,
+  searchPeople,
+  shortestPath,
   toggleTarget
 } from './relationTypes'
 
@@ -190,5 +193,61 @@ describe('relationPhrase (one person\'s point of view)', () => {
     const mentor = edge({ person_a: 5, person_b: 6, kind: 'custom', label: 'mentor', directed: 1 })
     expect(relationPhrase(mentor, 5).phrase).toBe('mentor →')
     expect(relationPhrase(mentor, 6).phrase).toBe('mentor ←')
+  })
+})
+
+describe('people search: connection paths', () => {
+  // 1 Ann ─spouse─ 2 Bob ; 1 parent of 3 Cara ; 3 friend 4 Dan ; 5 Eve alone ; 2 colleague 4 Dan
+  const g: RelationGraph = {
+    nodes: [1, 2, 3, 4, 5].map((id) => ({ id, name: ['Ann', 'Bob', 'Cara', 'Dan', 'Eve'][id - 1], cover_media_id: null })),
+    edges: [
+      edge({ id: 10, person_a: 1, person_b: 2, kind: 'spouse', label: 'spouse' }),
+      edge({ id: 11, person_a: 1, person_b: 3, kind: 'parent', label: 'parent', directed: 1 }),
+      edge({ id: 12, person_a: 3, person_b: 4, kind: 'friend', label: 'friend' }),
+      edge({ id: 13, person_a: 2, person_b: 4, kind: 'colleague', label: 'colleague' })
+    ]
+  }
+
+  it('finds the shortest chain, either direction', () => {
+    expect(shortestPath(g.edges, 1, 4)!.map((e) => e.id)).toEqual([10, 13]) // ties: edge order
+    expect(shortestPath(g.edges, 3, 2)!.map((e) => e.id)).toEqual([11, 10])
+    expect(shortestPath(g.edges, 1, 1)).toEqual([])
+    expect(shortestPath(g.edges, 1, 5)).toBeNull()
+  })
+
+  it('reads a chain from the first person\'s side', () => {
+    const steps = pathSteps(shortestPath(g.edges, 3, 2)!, 3)
+    expect(steps.map((s) => [s.from, s.phrase, s.to])).toEqual([
+      [3, 'Child of', 1],
+      [1, 'Spouse', 2]
+    ])
+  })
+
+  it('one person: them and their direct connections', () => {
+    const r = searchPeople(g, [3])
+    expect(r.graph.edges.map((e) => e.id).sort()).toEqual([11, 12])
+    expect(r.graph.nodes.map((n) => n.id).sort()).toEqual([1, 3, 4])
+    expect(r.paths).toEqual([])
+  })
+
+  it('two people: only the connecting chain', () => {
+    const r = searchPeople(g, [3, 2])
+    expect(r.graph.edges.map((e) => e.id)).toEqual([11, 10])
+    expect(r.graph.nodes.map((n) => n.id).sort()).toEqual([1, 2, 3])
+  })
+
+  it('three people: chains between each consecutive pair', () => {
+    const r = searchPeople(g, [3, 2, 4])
+    expect(r.paths.map((p) => p.edges!.map((e) => e.id))).toEqual([[11, 10], [13]])
+  })
+
+  it('reports people who are not connected, but still shows them', () => {
+    const r = searchPeople(g, [1, 5])
+    expect(r.paths).toEqual([{ from: 1, to: 5, edges: null }])
+    expect(r.graph.nodes.map((n) => n.id).sort()).toEqual([1, 5])
+  })
+
+  it('no one picked: the whole graph', () => {
+    expect(searchPeople(g, []).graph).toBe(g)
   })
 })

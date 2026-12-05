@@ -206,3 +206,91 @@ export function relationPhrase(
   }
   return { phrase: presetFor(kind).title, other }
 }
+
+/**
+ * Shortest chain of relationships between two people (breadth-first search,
+ * links treated as two-way). [] for the same person, null if not connected.
+ * Deterministic: ties are broken by edge order.
+ */
+export function shortestPath(edges: RelationEdge[], from: number, to: number): RelationEdge[] | null {
+  if (from === to) return []
+  const adj = new Map<number, RelationEdge[]>()
+  for (const e of edges) {
+    for (const [x] of [[e.person_a], [e.person_b]]) {
+      if (!adj.has(x)) adj.set(x, [])
+      adj.get(x)!.push(e)
+    }
+  }
+  const prev = new Map<number, RelationEdge>()
+  const seen = new Set<number>([from])
+  const queue = [from]
+  while (queue.length) {
+    const cur = queue.shift()!
+    for (const e of adj.get(cur) ?? []) {
+      const next = e.person_a === cur ? e.person_b : e.person_a
+      if (seen.has(next)) continue
+      seen.add(next)
+      prev.set(next, e)
+      if (next === to) {
+        const path: RelationEdge[] = []
+        let at = to
+        while (at !== from) {
+          const step = prev.get(at)!
+          path.unshift(step)
+          at = step.person_a === at ? step.person_b : step.person_a
+        }
+        return path
+      }
+      queue.push(next)
+    }
+  }
+  return null
+}
+
+/** A path as readable steps: from → (relationship, from `from`'s side) → to. */
+export function pathSteps(
+  path: RelationEdge[],
+  start: number
+): { from: number; to: number; edge: RelationEdge; phrase: string }[] {
+  const steps = []
+  let at = start
+  for (const e of path) {
+    const { phrase, other } = relationPhrase(e, at)
+    steps.push({ from: at, to: other, edge: e, phrase })
+    at = other
+  }
+  return steps
+}
+
+export interface PeopleSearch {
+  /** what the graph should show */
+  graph: RelationGraph
+  /** with 2+ people: the connecting chains, in order (one per consecutive pair) */
+  paths: { from: number; to: number; edges: RelationEdge[] | null }[]
+}
+
+/**
+ * Graph for the people picked in the search box.
+ * 0 people: everything. 1 person: them and their direct connections.
+ * 2+ people: only the shortest chains linking each person to the next.
+ */
+export function searchPeople(graph: RelationGraph, ids: number[]): PeopleSearch {
+  const picked = ids.filter((id) => graph.nodes.some((n) => n.id === id))
+  if (picked.length === 0) return { graph, paths: [] }
+  let edges: RelationEdge[]
+  const paths: PeopleSearch['paths'] = []
+  if (picked.length === 1) {
+    edges = graph.edges.filter((e) => e.person_a === picked[0] || e.person_b === picked[0])
+  } else {
+    const keep = new Map<number, RelationEdge>()
+    for (let i = 0; i + 1 < picked.length; i++) {
+      const p = shortestPath(graph.edges, picked[i], picked[i + 1])
+      paths.push({ from: picked[i], to: picked[i + 1], edges: p })
+      for (const e of p ?? []) keep.set(e.id, e)
+    }
+    edges = [...keep.values()]
+  }
+  const visible = new Set<number>(picked)
+  for (const e of edges) visible.add(e.person_a).add(e.person_b)
+  return { graph: { nodes: graph.nodes.filter((n) => visible.has(n.id)), edges }, paths }
+}

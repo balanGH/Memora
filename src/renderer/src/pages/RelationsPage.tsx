@@ -24,6 +24,7 @@ import {
   Avatar,
   Alert,
   Checkbox,
+  Autocomplete,
   Paper,
   FormControlLabel,
   Switch,
@@ -65,7 +66,8 @@ import {
   edgeLabel,
   edgeToDraft,
   filterGraph,
-  matchingIds,
+  pathSteps,
+  searchPeople,
   presetFor,
   relationPhrase,
   toggleTarget
@@ -152,7 +154,8 @@ export default function RelationsPage(): JSX.Element {
   // graph); shared by both views so switching keeps the highlight
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [showOthers, setShowOthers] = useState(true)
-  const [query, setQuery] = useState('')
+  // people picked in the search box (suggested from the library as you type)
+  const [searchIds, setSearchIds] = useState<number[]>([])
   const [kinds, setKinds] = useState<RelationKind[]>([])
   const [selEdges, setSelEdges] = useState<Set<number>>(new Set())
 
@@ -350,9 +353,20 @@ export default function RelationsPage(): JSX.Element {
 
   // ---- filtering ----------------------------------------------------------
 
-  const view = useMemo(() => filterGraph(graph, { query, kinds }), [graph, query, kinds])
-  const highlight = useMemo(() => matchingIds(graph, query), [graph, query])
-  const filtering = query.trim() !== '' || kinds.length > 0
+  // type filter first, then the people search: 1 person = their connections,
+  // 2+ people = only the shortest chains that connect them
+  const search = useMemo(
+    () => searchPeople(filterGraph(graph, { query: '', kinds }), searchIds),
+    [graph, kinds, searchIds]
+  )
+  const view = search.graph
+  const highlight = useMemo(() => new Set(searchIds), [searchIds])
+  const filtering = searchIds.length > 0 || kinds.length > 0
+  // people offered as suggestions: everyone in the graph, A-Z
+  const searchOptions = useMemo(
+    () => [...graph.nodes].sort((x, y) => (x.name ?? '~').localeCompare(y.name ?? '~')).map((n) => n.id),
+    [graph.nodes]
+  )
   const toggleKind = (k: RelationKind): void =>
     setKinds((prev) => (prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]))
 
@@ -657,20 +671,55 @@ export default function RelationsPage(): JSX.Element {
             alignItems={{ sm: 'center' }}
             sx={{ mb: 1.5 }}
           >
-            <TextField
+            <Autocomplete
+              multiple
               size="small"
-              placeholder="Search people"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              inputProps={{ 'aria-label': 'Search people in the graph' }}
-              InputProps={{
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchIcon fontSize="small" />
-                  </InputAdornment>
-                )
-              }}
-              sx={{ minWidth: 220 }}
+              autoHighlight
+              filterSelectedOptions
+              options={searchOptions}
+              value={searchIds}
+              onChange={(_, v) => setSearchIds(v)}
+              getOptionLabel={(id) => nameOf(id)}
+              noOptionsText="No one by that name in the graph"
+              renderOption={({ key, ...props }, id) => (
+                <Box component="li" key={key} {...props} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <Avatar src={personFaceUrl(id)} sx={{ width: 26, height: 26 }} />
+                  {nameOf(id)}
+                </Box>
+              )}
+              renderTags={(ids, getTagProps) =>
+                ids.map((id, i) => {
+                  const { key, ...tagProps } = getTagProps({ index: i })
+                  return (
+                    <Chip
+                      key={key}
+                      {...tagProps}
+                      size="small"
+                      avatar={<Avatar src={personFaceUrl(id)} />}
+                      label={nameOf(id)}
+                    />
+                  )
+                })
+              }
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  placeholder={searchIds.length === 0 ? 'Search people' : searchIds.length === 1 ? 'Add someone to see how they connect' : ''}
+                  inputProps={{ ...params.inputProps, 'aria-label': 'Search people in the graph' }}
+                  InputProps={{
+                    ...params.InputProps,
+                    startAdornment: (
+                      <>
+                        <InputAdornment position="start" sx={{ ml: 0.5 }}>
+                          <SearchIcon fontSize="small" />
+                        </InputAdornment>
+                        {params.InputProps.startAdornment}
+                      </>
+                    )
+                  }}
+                />
+              )}
+              sx={{ minWidth: 260, flex: { sm: '0 1 460px' } }}
             />
             <Stack direction="row" sx={{ flexWrap: 'wrap', gap: 0.75 }}>
               {PRESETS.map((p) => {
@@ -692,13 +741,51 @@ export default function RelationsPage(): JSX.Element {
                   size="small"
                   label="Clear filters"
                   onClick={() => {
-                    setQuery('')
+                    setSearchIds([])
                     setKinds([])
                   }}
                 />
               )}
             </Stack>
           </Stack>
+
+          {search.paths.length > 0 && (
+            <Paper variant="outlined" sx={{ p: 1.5, mb: 1.5, borderRadius: 3 }}>
+              <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                How they&apos;re connected
+              </Typography>
+              <Stack spacing={1}>
+                {search.paths.map((pth) =>
+                  pth.edges === null ? (
+                    <Alert key={`${pth.from}-${pth.to}`} severity="info" sx={{ py: 0 }}>
+                      No chain of relationships connects {nameOf(pth.from)} and {nameOf(pth.to)}
+                      {kinds.length ? ' with the selected types' : ''}.
+                    </Alert>
+                  ) : (
+                    <Stack
+                      key={`${pth.from}-${pth.to}`}
+                      direction="row"
+                      alignItems="center"
+                      sx={{ flexWrap: 'wrap', rowGap: 1, columnGap: 0.75 }}
+                    >
+                      <Chip avatar={<Avatar src={personFaceUrl(pth.from)} />} label={nameOf(pth.from)} />
+                      {pathSteps(pth.edges, pth.from).map((st) => (
+                        <Stack key={st.edge.id} direction="row" alignItems="center" sx={{ columnGap: 0.75 }}>
+                          <Typography variant="caption" sx={{ fontWeight: 600, color: edgeColor(st.edge) }}>
+                            → {st.phrase.toLowerCase()} →
+                          </Typography>
+                          <Chip avatar={<Avatar src={personFaceUrl(st.to)} />} label={nameOf(st.to)} />
+                        </Stack>
+                      ))}
+                      <Typography variant="caption" color="text.secondary" sx={{ ml: 0.5 }}>
+                        {pth.edges.length === 1 ? 'directly related' : `${pth.edges.length} steps`}
+                      </Typography>
+                    </Stack>
+                  )
+                )}
+              </Stack>
+            </Paper>
+          )}
 
           <Box
             sx={{
