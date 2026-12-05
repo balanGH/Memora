@@ -75,3 +75,55 @@ def test_v3_database_upgrades_keeping_relationships(tmp_path, monkeypatch):
     db.migrate(conn)
     assert conn.execute("PRAGMA user_version").fetchone()[0] == db.LATEST_VERSION
     assert conn.execute("SELECT COUNT(*) FROM relationships WHERE person_a=? AND person_b=?", (a, b)).fetchone()[0] == 1
+
+
+# --------------------------------------------------- estimates from faces --
+
+import itertools
+
+_seq = itertools.count()
+
+
+def _face(pid: int, age, gender, taken_at="2024-06-01T10:00:00", source="exif_original", model="insightface/buffalo_l"):
+    with db.transaction() as conn:
+        mid = conn.execute(
+            "INSERT INTO media(path, filename, kind, taken_at, taken_at_source) VALUES (?, ?, 'image', ?, ?)",
+            (f"/x/{pid}-{next(_seq)}.jpg", "p.jpg", taken_at, source),
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO faces(media_id, person_id, bbox_x, bbox_y, bbox_w, bbox_h, age, gender, model) "
+            "VALUES (?, ?, 0, 0, .1, .1, ?, ?, ?)", (mid, pid, age, gender, model))
+
+
+def test_estimates_suggest_gender_only_when_photos_agree(client):
+    pid = _person("Dad")
+    for _ in range(4):
+        _face(pid, 44, "M")
+    _face(pid, 40, "F")
+    est = client.get(f"/api/people/{pid}/estimates").json()
+    assert est["faces"] == 5
+    assert est["gender"]["suggestion"] == "male" and est["gender"]["share"] == 0.8
+
+
+def test_one_photo_is_not_enough_for_a_gender_suggestion(client):
+    pid = _person("Sister")
+    _face(pid, 26, "M")  # the real failure: one photo, wrong guess
+    est = client.get(f"/api/people/{pid}/estimates").json()
+    assert est["gender"]["suggestion"] is None
+    assert est["gender"]["male"] == 1
+
+
+def test_birth_year_from_photo_year_minus_age_ignoring_untrusted_dates(client):
+    pid = _person("Mom")
+    _face(pid, 39, "F", taken_at="2024-01-01")
+    _face(pid, 37, "F", taken_at="2022-01-01")
+    _face(pid, 40, "F", taken_at="2025-01-01")
+    _face(pid, 10, "F", taken_at="2026-12-05", source="file_mtime")  # copy date: ignored
+    _face(pid, 50, "F", model="stub/v1")  # placeholder AI: ignored
+    est = client.get(f"/api/people/{pid}/estimates").json()
+    assert est["birth_year"] == {"estimate": 1985, "plus_minus": 5, "photos": 3}
+    assert est["faces"] == 4  # stub face not counted
+
+
+def test_estimates_unknown_person_404(client):
+    assert client.get("/api/people/999999/estimates").status_code == 404

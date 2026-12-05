@@ -419,6 +419,63 @@ def set_person_details(person_id: int, gender=_UNSET, birth_year=_UNSET) -> dict
     return dict(row)
 
 
+# Gender is suggested only when enough photos agree; face models are often
+# wrong on a single photo (and on older or darker-skinned faces).
+GENDER_MIN_FACES = 3
+GENDER_MIN_SHARE = 0.75
+# Dates we trust for "photo year - estimated age". File modification times
+# are often the copy date, not when the photo was taken.
+_TRUSTED_DATE_SOURCES = ("exif_original", "exif_digitized", "exif_datetime", "video_metadata", "filename")
+
+
+def person_estimates(person_id: int) -> Optional[dict]:
+    """What the face model's per-photo guesses add up to for one person.
+    Read-only hints for the UI; nothing is saved."""
+    conn = get_conn()
+    if not conn.execute("SELECT 1 FROM people WHERE id = ?", (person_id,)).fetchone():
+        return None
+    rows = conn.execute(
+        """SELECT f.age, f.gender, m.taken_at, m.taken_at_source
+           FROM faces f JOIN media m ON m.id = f.media_id
+           WHERE f.person_id = ? AND f.model IS NOT NULL AND f.model NOT LIKE 'stub%'""",
+        (person_id,),
+    ).fetchall()
+
+    male = sum(1 for r in rows if (r["gender"] or "").upper().startswith("M"))
+    female = sum(1 for r in rows if (r["gender"] or "").upper().startswith("F"))
+    voted = male + female
+    lead, lead_n = ("male", male) if male >= female else ("female", female)
+    share = lead_n / voted if voted else 0.0
+    gender = {
+        "male": male,
+        "female": female,
+        "suggestion": lead if voted >= GENDER_MIN_FACES and share >= GENDER_MIN_SHARE else None,
+        "share": round(share, 2),
+    }
+
+    years: list[float] = []
+    for r in rows:
+        if r["age"] is None or not r["taken_at"] or r["taken_at_source"] not in _TRUSTED_DATE_SOURCES:
+            continue
+        try:
+            years.append(int(str(r["taken_at"])[:4]) - float(r["age"]))
+        except ValueError:
+            continue
+    birth = None
+    if years:
+        ys = sorted(years)
+        n = len(ys)
+        mid = ys[n // 2] if n % 2 else (ys[n // 2 - 1] + ys[n // 2]) / 2
+        # half the middle spread, at least 5 years: these are rough guesses
+        q1, q3 = ys[n // 4], ys[(3 * n) // 4]
+        birth = {
+            "estimate": int(round(mid)),
+            "plus_minus": int(max(5, round((q3 - q1) / 2))),
+            "photos": n,
+        }
+    return {"faces": len(rows), "gender": gender, "birth_year": birth}
+
+
 def rename_person(person_id: int, name: Optional[str]) -> bool:
     with transaction() as conn:
         conn.execute("UPDATE people SET name = ? WHERE id = ?", (name, person_id))
