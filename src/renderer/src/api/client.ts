@@ -255,9 +255,13 @@ export const api = {
     kind: string
     label?: string
     directed?: boolean
+    /** also overwrite pairs that already have a real relationship */
+    replace?: boolean
   }) =>
     req<{
       created: RelationEdge[]
+      /** pairs whose previous link (e.g. "appears with") was replaced */
+      replaced: { person: number; previous: RelationEdge; relation: RelationEdge }[]
       conflicts: { person: number; existing: RelationEdge }[]
       errors: { person: number; error: string }[]
     }>('/api/relations/batch', { method: 'POST', body: JSON.stringify(input) }),

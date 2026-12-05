@@ -106,6 +106,8 @@ export default function RelationsPage(): JSX.Element {
   const [saveError, setSaveError] = useState<string | null>(null)
   const [conflict, setConflict] = useState<RelationEdge | null>(null)
   const [targetFilter, setTargetFilter] = useState('')
+  // multi-add: pairs that already had a real relationship (offer Replace)
+  const [batchConflicts, setBatchConflicts] = useState<{ person: number; existing: RelationEdge }[] | null>(null)
   // per-person menu in the family tree (✎ button / right-click)
   const [personMenu, setPersonMenu] = useState<{ id: number; anchor: Element } | null>(null)
 
@@ -165,6 +167,7 @@ export default function RelationsPage(): JSX.Element {
     setDraft({ ...EMPTY_DRAFT, ...init })
     setSaveError(null)
     setConflict(null)
+    setBatchConflicts(null)
     setTargetFilter('')
     setDialog(true)
   }
@@ -178,31 +181,46 @@ export default function RelationsPage(): JSX.Element {
     setDialog(true)
   }
 
-  // Adding to several people at once: one transaction, existing pairs skipped.
-  const saveBatch = async (): Promise<void> => {
-    const r = await api.addRelationsBatch(draftToBatch(draft))
-    const skipped = r.conflicts.map(
-      (c) => `${nameOf(c.person)} (already ${edgeLabel(c.existing)})`
-    )
+  // Adding to several people at once (one transaction). Auto-connect
+  // "appears with" links are upgraded by the backend; pairs with a real
+  // relationship are reported so the user can choose to replace them.
+  const saveBatch = async (replace = false): Promise<void> => {
+    const r = await api.addRelationsBatch({ ...draftToBatch(draft), replace })
+    const what = presetFor(draft.kind).kind === 'custom' ? draft.label.trim() : presetFor(draft.kind).title
+    const upgraded = r.replaced.length
     const failed = r.errors.map((x) => `${nameOf(x.person)}: ${x.error}`)
-    if (r.created.length === 0) {
+    if (r.created.length > 0) load()
+    if (r.conflicts.length > 0) {
+      // keep the dialog open, narrowed to just the conflicting people
+      setBatchConflicts(r.conflicts)
+      setDraft((d) => ({ ...d, b: r.conflicts.map((c) => c.person) }))
       setSaveError(
-        ['Nothing was added.', skipped.length ? `Already linked: ${skipped.join(', ')}.` : '', ...failed]
+        [
+          r.created.length
+            ? `Added ${r.created.length} × “${what}”${upgraded ? ` (${upgraded} replaced “appears with”)` : ''}.`
+            : '',
+          `Already linked: ${r.conflicts
+            .map((c) => `${nameOf(c.person)} (${edgeLabel(c.existing)})`)
+            .join(', ')}. Replace those too?`,
+          ...failed
+        ]
           .filter(Boolean)
           .join(' ')
       )
       return
     }
+    if (r.created.length === 0) {
+      setSaveError(['Nothing was added.', ...failed].join(' '))
+      return
+    }
     setDialog(false)
-    const what = presetFor(draft.kind).kind === 'custom' ? draft.label.trim() : presetFor(draft.kind).title
-    const msg = `Added ${r.created.length} × “${what}” for ${nameOf(draft.a as number)}`
-    notify(
-      skipped.length || failed.length
-        ? `${msg} · skipped ${[...skipped, ...failed].join(', ')}`
-        : msg,
-      { severity: skipped.length || failed.length ? 'warning' : 'success' }
-    )
-    load()
+    setBatchConflicts(null)
+    const msg =
+      `Added ${r.created.length} × “${what}” for ${nameOf(draft.a as number)}` +
+      (upgraded ? ` · ${upgraded} “appears with” link${upgraded === 1 ? '' : 's'} upgraded` : '')
+    notify(failed.length ? `${msg} · skipped ${failed.join(', ')}` : msg, {
+      severity: failed.length ? 'warning' : 'success'
+    })
   }
 
   const save = async (replace = false): Promise<void> => {
@@ -214,8 +232,8 @@ export default function RelationsPage(): JSX.Element {
     setSaving(true)
     setSaveError(null)
     try {
-      if (editingId === null && draft.b.length > 1) {
-        await saveBatch()
+      if (editingId === null && (draft.b.length > 1 || batchConflicts)) {
+        await saveBatch(replace)
         return
       }
       const input = { ...draftToInput(draft), replace }
@@ -1047,6 +1065,25 @@ export default function RelationsPage(): JSX.Element {
                       : ' · pick one or more'
                     : ''}
                 </Typography>
+                {editingId === null && (() => {
+                  const f = targetFilter.trim().toLowerCase()
+                  const shown = people
+                    .filter((p) => p.id !== draft.a)
+                    .filter((p) => (p.name ?? `unnamed #${p.id}`).toLowerCase().includes(f))
+                    .map((p) => p.id)
+                  const allOn = shown.length > 0 && shown.every((id) => draft.b.includes(id))
+                  return (
+                    <Button
+                      size="small"
+                      disabled={shown.length === 0 || allOn}
+                      onClick={() =>
+                        setDraft((d) => ({ ...d, b: [...new Set([...d.b, ...shown])] }))
+                      }
+                    >
+                      {f ? `Select ${shown.length} shown` : 'Select all'}
+                    </Button>
+                  )
+                })()}
                 {editingId === null && draft.b.length > 0 && (
                   <Button size="small" onClick={() => setDraft((d) => ({ ...d, b: [] }))}>
                     Clear
@@ -1102,11 +1139,11 @@ export default function RelationsPage(): JSX.Element {
 
             {saveError && (
               <Alert
-                severity={conflict ? 'warning' : 'error'}
+                severity={conflict || batchConflicts ? 'warning' : 'error'}
                 action={
-                  conflict && editingId === null ? (
+                  (conflict || batchConflicts) && editingId === null ? (
                     <Button color="inherit" size="small" onClick={() => save(true)} disabled={saving}>
-                      Replace
+                      {batchConflicts ? `Replace ${batchConflicts.length}` : 'Replace'}
                     </Button>
                   ) : undefined
                 }

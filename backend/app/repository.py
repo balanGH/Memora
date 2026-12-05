@@ -963,6 +963,15 @@ class RelationConflict(ValueError):
 
 
 MAX_LABEL = 60
+# Label of the generic links auto-connect creates ("photographed together").
+# They are placeholders: a real relationship for the same pair replaces them.
+AUTO_LABEL = "appears with"
+
+
+def is_placeholder(rel: Optional[dict]) -> bool:
+    """True for an auto-connect "appears with" link (not a real relationship)."""
+    return bool(rel) and rel.get("kind") == "custom" and \
+        (rel.get("label") or "").strip().lower() == AUTO_LABEL
 _REL_COLS = "id, person_a, person_b, label, directed, kind, created_at, updated_at"
 
 
@@ -1041,7 +1050,8 @@ def add_relation(
     with transaction() as conn:
         _check_people(conn, a, b)
         existing = _pair_relation(conn, a, b)
-        if existing and not replace:
+        # an auto-connect placeholder is upgraded, never a reason to refuse
+        if existing and not replace and not is_placeholder(existing):
             raise RelationConflict(existing)
         if existing:
             conn.execute("DELETE FROM relationships WHERE id = ?", (existing["id"],))
@@ -1086,13 +1096,15 @@ MAX_BATCH = 200
 
 def add_relations_bulk(
     person_a: int, targets: list[int], label: str = "",
-    directed: Optional[bool] = None, kind: Optional[str] = None,
+    directed: Optional[bool] = None, kind: Optional[str] = None, replace: bool = False,
 ) -> dict:
     """Link ``person_a`` to several people with the same relationship type
     (e.g. several friends, or all of a parent's children) in one transaction.
 
-    Targets that are already related to ``person_a`` are skipped and reported
-    (never overwritten); unknown people and self-links are reported as errors.
+    An auto-connect "appears with" placeholder for a pair is upgraded to the
+    new relationship (reported in ``replaced``). A pair that already has a
+    real relationship is skipped and reported in ``conflicts`` unless
+    ``replace`` is set. Unknown people and self-links are reported as errors.
     Raises ValueError for an invalid type and LookupError if ``person_a``
     doesn't exist, in which case nothing is saved.
     """
@@ -1103,6 +1115,7 @@ def add_relations_bulk(
     if len(unique) > MAX_BATCH:
         raise ValueError(f"Too many people at once (max {MAX_BATCH})")
     created: list[dict] = []
+    replaced: list[dict] = []
     conflicts: list[dict] = []
     errors: list[dict] = []
     with transaction() as conn:
@@ -1123,17 +1136,22 @@ def add_relations_bulk(
                 continue
             a2, b2 = _ordered_pair(person_a, b, directed)
             existing = _pair_relation(conn, a2, b2)
-            if existing:
+            if existing and not (replace or is_placeholder(existing)):
                 conflicts.append({"person": b, "existing": existing})
                 continue
+            if existing:
+                conn.execute("DELETE FROM relationships WHERE id = ?", (existing["id"],))
             rid = conn.execute(
                 "INSERT INTO relationships (person_a, person_b, label, directed, kind) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (a2, b2, label, int(directed), kind),
             ).lastrowid
-            created.append(dict(conn.execute(
-                f"SELECT {_REL_COLS} FROM relationships WHERE id = ?", (rid,)).fetchone()))
-    return {"created": created, "conflicts": conflicts, "errors": errors}
+            row = dict(conn.execute(
+                f"SELECT {_REL_COLS} FROM relationships WHERE id = ?", (rid,)).fetchone())
+            created.append(row)
+            if existing:
+                replaced.append({"person": b, "previous": existing, "relation": row})
+    return {"created": created, "replaced": replaced, "conflicts": conflicts, "errors": errors}
 
 
 def delete_relation(rel_id: int) -> bool:

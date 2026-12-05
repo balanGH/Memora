@@ -760,6 +760,7 @@ class RelationBatchIn(BaseModel):
     kind: Optional[str] = None
     label: str = ""
     directed: Optional[bool] = None
+    replace: bool = False
 
 
 @app.post("/api/relations/batch")
@@ -767,7 +768,7 @@ def post_relations_batch(body: RelationBatchIn) -> dict:
     """One person + one relationship type + several people, in one transaction.
     Already-related pairs are skipped and reported, never overwritten."""
     return _relation_errors(lambda: repository.add_relations_bulk(
-        body.person_a, body.targets, body.label, body.directed, body.kind
+        body.person_a, body.targets, body.label, body.directed, body.kind, body.replace
     ))
 
 

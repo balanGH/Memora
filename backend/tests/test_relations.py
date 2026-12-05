@@ -352,3 +352,48 @@ def test_batch_validation_saves_nothing(client):
     assert client.post("/api/relations/batch", json={"person_a": 4242, "targets": [a],
                                                      "kind": "friend"}).status_code == 404
     assert client.get("/api/relations").json()["edges"] == []
+
+
+# ------------------------------------------- "appears with" placeholders ----
+
+def _auto(client, pairs):
+    return client.post("/api/relations/auto", json={"pairs": [{"a": a, "b": b} for a, b in pairs]})
+
+
+def test_single_add_upgrades_appears_with_placeholder(client):
+    a, b = _person("Ravi"), _person("Rahul")
+    _auto(client, [(a, b)])
+    r = client.post("/api/relations", json={"person_a": a, "person_b": b, "kind": "friend"})
+    assert r.status_code == 200, r.text  # used to be a 409 "already related"
+    edges = client.get("/api/relations").json()["edges"]
+    assert [(e["kind"], e["label"]) for e in edges] == [("friend", "friend")]
+
+
+def test_batch_add_upgrades_placeholders_but_not_real_relationships(client):
+    me, auto1, auto2, real, new = (_person(n) for n in ("Me", "A1", "A2", "Real", "New"))
+    _auto(client, [(me, auto1), (me, auto2)])
+    client.post("/api/relations", json={"person_a": me, "person_b": real, "kind": "sibling"})
+    body = client.post("/api/relations/batch", json={
+        "person_a": me, "targets": [auto1, auto2, real, new], "kind": "colleague"}).json()
+    assert sorted(x["person"] for x in body["replaced"]) == sorted([auto1, auto2])
+    assert all(x["previous"]["label"] == "appears with" for x in body["replaced"])
+    assert [c["person"] for c in body["conflicts"]] == [real]  # a real one is never overwritten
+    kinds = {(e["person_a"], e["person_b"]): e["kind"] for e in client.get("/api/relations").json()["edges"]}
+    assert kinds[tuple(sorted((me, real)))] == "sibling"
+    assert sum(1 for k in kinds.values() if k == "colleague") == 3  # 2 upgraded + 1 new
+
+
+def test_batch_replace_flag_overwrites_real_relationships(client):
+    me, other = _person(), _person()
+    client.post("/api/relations", json={"person_a": me, "person_b": other, "kind": "sibling"})
+    body = client.post("/api/relations/batch", json={
+        "person_a": me, "targets": [other], "kind": "friend", "replace": True}).json()
+    assert body["conflicts"] == [] and body["replaced"][0]["previous"]["kind"] == "sibling"
+    assert [e["kind"] for e in client.get("/api/relations").json()["edges"]] == ["friend"]
+
+
+def test_custom_label_other_than_appears_with_is_not_a_placeholder(client):
+    a, b = _person(), _person()
+    client.post("/api/relations", json={"person_a": a, "person_b": b, "kind": "custom", "label": "mentor"})
+    assert client.post("/api/relations", json={"person_a": a, "person_b": b,
+                                               "kind": "friend"}).status_code == 409
