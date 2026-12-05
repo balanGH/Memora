@@ -377,7 +377,7 @@ def list_people(include_hidden: bool = False) -> list[dict]:
     hidden_clause = "" if include_hidden else "WHERE p.is_hidden = 0"
     rows = conn.execute(
         f"""
-        SELECT p.id, p.name, p.cover_media_id, p.is_hidden,
+        SELECT p.id, p.name, p.cover_media_id, p.is_hidden, p.gender, p.birth_year,
                COUNT(DISTINCT f.media_id) AS photo_count,
                m.thumb_path AS cover_thumb
         FROM people p
@@ -390,6 +390,33 @@ def list_people(include_hidden: bool = False) -> list[dict]:
         """
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+GENDERS = ("male", "female")
+_UNSET = object()
+
+
+def set_person_details(person_id: int, gender=_UNSET, birth_year=_UNSET) -> dict:
+    """Update only the fields given (None clears one). Raises LookupError for
+    an unknown person, ValueError for invalid values."""
+    if gender is not _UNSET and gender is not None and gender not in GENDERS:
+        raise ValueError(f"gender must be one of {', '.join(GENDERS)} or null")
+    if birth_year is not _UNSET and birth_year is not None:
+        import datetime
+
+        if not 1850 <= int(birth_year) <= datetime.date.today().year:
+            raise ValueError("birth_year is out of range")
+    with transaction() as conn:
+        if not conn.execute("SELECT 1 FROM people WHERE id = ?", (person_id,)).fetchone():
+            raise LookupError("Person not found")
+        if gender is not _UNSET:
+            conn.execute("UPDATE people SET gender = ? WHERE id = ?", (gender, person_id))
+        if birth_year is not _UNSET:
+            conn.execute("UPDATE people SET birth_year = ? WHERE id = ?", (birth_year, person_id))
+        row = conn.execute(
+            "SELECT id, name, gender, birth_year FROM people WHERE id = ?", (person_id,)
+        ).fetchone()
+    return dict(row)
 
 
 def rename_person(person_id: int, name: Optional[str]) -> bool:
@@ -1180,6 +1207,7 @@ def relation_graph() -> dict:
             dict(r)
             for r in conn.execute(
                 f"""SELECT p.id, p.name, p.cover_media_id, p.is_hidden,
+                          p.gender, p.birth_year,
                           COUNT(DISTINCT f.media_id) AS photo_count
                    FROM people p LEFT JOIN faces f ON f.person_id = p.id
                    WHERE p.id IN ({placeholders})
