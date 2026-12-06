@@ -113,13 +113,19 @@ interface P {
   vy: number
 }
 
-const W = 900
-const H = 620
+// default drawing size until the real box is measured
+const DEF_W = 900
+const DEF_H = 620
 // simulation constants
 const REPULSION = 9000
 const SPRING = 0.015
-const REST = 130
+const REST = 140
 const CENTER = 0.006
+// view fitting: margin around the graph (px) and the zoom range
+const FIT_PAD = 40
+const MIN_ZOOM = 0.15
+const MAX_ZOOM = 3
+const FIT_MAX_ZOOM = 1.4
 const DAMP = 0.82
 // Directed (parent->child) edges get a vertical bias so generations stack
 // top-to-bottom, giving family chains a tree-like hierarchy.
@@ -128,6 +134,33 @@ const HIER_K = 0.07
 
 function radiusOf(n: GNode): number {
   return 16 + Math.min(n.photo_count ?? 0, 12) * 1.4
+}
+
+/** Zoom and pan that fit every node (with its name label) inside a w x h box. */
+export function fitTransform(
+  items: { x: number; y: number; r: number }[],
+  w: number,
+  h: number
+): { zoom: number; pan: { x: number; y: number } } {
+  if (!items.length) return { zoom: 1, pan: { x: 0, y: 0 } }
+  let x0 = Infinity
+  let y0 = Infinity
+  let x1 = -Infinity
+  let y1 = -Infinity
+  for (const it of items) {
+    x0 = Math.min(x0, it.x - it.r - 30) // name labels are wider than the photo
+    x1 = Math.max(x1, it.x + it.r + 30)
+    y0 = Math.min(y0, it.y - it.r)
+    y1 = Math.max(y1, it.y + it.r + 20) // name label below the photo
+  }
+  const zoom = Math.min(
+    Math.max(
+      Math.min((w - 2 * FIT_PAD) / (x1 - x0), (h - 2 * FIT_PAD) / (y1 - y0)),
+      MIN_ZOOM
+    ),
+    FIT_MAX_ZOOM
+  )
+  return { zoom, pan: { x: (-(x0 + x1) / 2) * zoom, y: (-(y0 + y1) / 2) * zoom } }
 }
 
 export default function ForceGraph({
@@ -149,6 +182,52 @@ export default function ForceGraph({
   const layoutRef = useRef(layout)
   layoutRef.current = layout
 
+  // The viewBox follows the element's real size, so the graph uses the whole
+  // panel instead of being letterboxed into a fixed 900x620 box.
+  const [size, setSize] = useState({ w: DEF_W, h: height ?? DEF_H })
+  const sizeRef = useRef(size)
+  sizeRef.current = size
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return
+    const ro = new ResizeObserver(() => {
+      const r = svg.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0) {
+        setSize((s) =>
+          Math.round(s.w) === Math.round(r.width) && Math.round(s.h) === Math.round(r.height)
+            ? s
+            : { w: r.width, h: r.height }
+        )
+      }
+    })
+    ro.observe(svg)
+    return () => ro.disconnect()
+  }, [])
+  const W = size.w
+  const H = size.h
+
+  const dragId = useRef<number | null>(null)
+  const dragged = useRef(false)
+  const panning = useRef<{ x: number; y: number } | null>(null)
+  const [, setFrame] = useState(0)
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [zoom, setZoom] = useState(1)
+  const [hover, setHover] = useState<number | null>(null)
+  // Keep the whole graph in view while it settles, until the user pans or
+  // zooms; the Fit button (resetSignal) turns it back on.
+  const autoFit = useRef(true)
+
+  const fit = useCallback(() => {
+    const items: { x: number; y: number; r: number }[] = []
+    nodes.forEach((n) => {
+      const p = pos.current.get(n.id)
+      if (p) items.push({ x: p.x, y: p.y, r: radiusOf(n) })
+    })
+    const t = fitTransform(items, sizeRef.current.w, sizeRef.current.h)
+    setZoom(t.zoom)
+    setPan(t.pan)
+  }, [nodes])
+
   // Apply the static tree layout into the position map.
   const applyTree = useCallback(() => {
     if (raf.current !== null) {
@@ -158,16 +237,16 @@ export default function ForceGraph({
     const tl = treeLayout(nodes, edges)
     const map = pos.current
     tl.forEach((p, id) => map.set(id, { x: p.x, y: p.y, vx: 0, vy: 0 }))
+    if (autoFit.current) fit()
     setFrame((f) => f + 1)
-  }, [nodes, edges])
+  }, [nodes, edges, fit])
 
-  const dragId = useRef<number | null>(null)
-  const dragged = useRef(false)
-  const panning = useRef<{ x: number; y: number } | null>(null)
-  const [, setFrame] = useState(0)
-  const [pan, setPan] = useState({ x: 0, y: 0 })
-  const [zoom, setZoom] = useState(1)
-  const [hover, setHover] = useState<number | null>(null)
+  // seed new nodes on an ellipse shaped like the panel
+  const seed = (i: number, count: number): { x: number; y: number } => {
+    const ang = (2 * Math.PI * i) / Math.max(count, 1)
+    const aspect = Math.min(Math.max(sizeRef.current.w / sizeRef.current.h, 0.5), 3)
+    return { x: Math.cos(ang) * 160 * Math.sqrt(aspect), y: (Math.sin(ang) * 160) / Math.sqrt(aspect) }
+  }
 
   // keep positions in sync with the node set
   useEffect(() => {
@@ -175,11 +254,9 @@ export default function ForceGraph({
     const ids = new Set(nodes.map((n) => n.id))
     for (const id of [...map.keys()]) if (!ids.has(id)) map.delete(id)
     nodes.forEach((n, i) => {
-      if (!map.has(n.id)) {
-        const ang = (2 * Math.PI * i) / Math.max(nodes.length, 1)
-        map.set(n.id, { x: Math.cos(ang) * 160, y: Math.sin(ang) * 160, vx: 0, vy: 0 })
-      }
+      if (!map.has(n.id)) map.set(n.id, { ...seed(i, nodes.length), vx: 0, vy: 0 })
     })
+    autoFit.current = true
     if (layout === 'tree') {
       applyTree()
     } else {
@@ -242,11 +319,17 @@ export default function ForceGraph({
 
     let maxV = 0
     const alpha = alphaRef.current
+    // Pull towards the middle less along the panel's long side, so the graph
+    // can spread into a wide panel (never squeeze the short side: that bends
+    // the parent->child chains into an arc).
+    const aspect = Math.min(Math.max(sizeRef.current.w / sizeRef.current.h, 0.5), 3)
+    const cx = CENTER / Math.max(aspect, 1)
+    const cy = CENTER * Math.min(aspect, 1)
     for (const id of list) {
       if (id === dragId.current) continue
       const p = map.get(id)!
-      const ax = fx.get(id)! - p.x * CENTER
-      const ay = fy.get(id)! - p.y * CENTER
+      const ax = fx.get(id)! - p.x * cx
+      const ay = fy.get(id)! - p.y * cy
       p.vx = (p.vx + ax) * DAMP
       p.vy = (p.vy + ay) * DAMP
       p.x += p.vx * alpha
@@ -255,13 +338,14 @@ export default function ForceGraph({
     }
     alphaRef.current = Math.max(alpha * 0.99, 0.05)
 
+    if (autoFit.current && dragId.current === null) fit()
     setFrame((f) => f + 1)
     if (maxV < 0.08 && dragId.current === null) {
       raf.current = null // settled — stop looping
     } else {
       raf.current = requestAnimationFrame(tick)
     }
-  }, [nodes, edges])
+  }, [nodes, edges, fit])
 
   const start = useCallback(() => {
     if (layoutRef.current === 'tree') return // tree layout is static
@@ -270,15 +354,24 @@ export default function ForceGraph({
 
   useEffect(() => {
     return () => {
+      // clear the id too: React StrictMode (dev) unmounts and remounts once,
+      // and a stale id made start() think the layout was already running,
+      // leaving everyone frozen on the starting ring
       if (raf.current !== null) cancelAnimationFrame(raf.current)
+      raf.current = null
     }
   }, [])
+
+  // panel resized (window, full screen): refit unless the user took over
+  useEffect(() => {
+    if (autoFit.current) fit()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size])
 
   // Recenter: reset pan/zoom, re-pull nodes toward the middle, and re-settle.
   useEffect(() => {
     if (resetSignal === 0) return
-    setPan({ x: 0, y: 0 })
-    setZoom(1)
+    autoFit.current = true
     if (layout === 'tree') {
       applyTree()
       return
@@ -287,9 +380,9 @@ export default function ForceGraph({
     nodes.forEach((n, i) => {
       const p = map.get(n.id)
       if (p) {
-        const ang = (2 * Math.PI * i) / Math.max(nodes.length, 1)
-        p.x = Math.cos(ang) * 160
-        p.y = Math.sin(ang) * 160
+        const s = seed(i, nodes.length)
+        p.x = s.x
+        p.y = s.y
         p.vx = 0
         p.vy = 0
       }
@@ -339,6 +432,7 @@ export default function ForceGraph({
       dragged.current = true
       setFrame((f) => f + 1)
     } else if (panning.current) {
+      autoFit.current = false
       setPan({ x: e.clientX - panning.current.x, y: e.clientY - panning.current.y })
     }
   }
@@ -363,8 +457,9 @@ export default function ForceGraph({
     endDrag()
   }
   const onWheel = (e: React.WheelEvent): void => {
+    autoFit.current = false
     const factor = e.deltaY < 0 ? 1.12 : 0.89
-    const next = Math.min(Math.max(zoom * factor, 0.3), 3)
+    const next = Math.min(Math.max(zoom * factor, MIN_ZOOM), MAX_ZOOM)
     const v = toView(e.clientX, e.clientY)
     const cx = v.x - W / 2
     const cy = v.y - H / 2
@@ -395,7 +490,7 @@ export default function ForceGraph({
     <svg
       ref={svgRef}
       viewBox={`0 0 ${W} ${H}`}
-      style={{ width: '100%', height: height ?? H, display: 'block', touchAction: 'none', cursor: panning.current ? 'grabbing' : 'grab' }}
+      style={{ width: '100%', height: height ?? DEF_H, display: 'block', touchAction: 'none', cursor: panning.current ? 'grabbing' : 'grab' }}
       onPointerDown={onBgDown}
       onPointerMove={onPointerMove}
       onPointerUp={onSvgUp}
